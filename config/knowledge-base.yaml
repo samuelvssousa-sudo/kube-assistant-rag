@@ -1,0 +1,21 @@
+# The knowledge base: the pages of the scope (docs/01-escopo.md, "Knowledge base") at a pinned
+# commit of kubernetes/website. Only the pages are listed: every other file they need (examples,
+# includes, glossary terms, feature gates, i18n, site config) is discovered from their shortcodes
+# by `python -m kube_assistant.ingestion fetch`. The commit must document the release of config/kubernetes-release.yaml.
+version: 1
+repository: kubernetes/website
+commit: 674d4748c5431a8aceea30e883d35d1c4b1dba48   # main; date and documented version: data/snapshot/manifest.yaml
+pages:
+  - path: content/en/docs/concepts/workloads/pods/pod-lifecycle.md                                 # 1
+  - path: content/en/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes.md  # 2
+  - path: content/en/docs/concepts/configuration/manage-resources-containers.md                    # 3
+  - path: content/en/docs/concepts/containers/images.md                                            # 4
+  - path: content/en/docs/concepts/workloads/controllers/deployment.md                             # 5
+  - path: content/en/docs/concepts/services-networking/service.md                                  # 6
+  - path: content/en/docs/tasks/debug/debug-application/debug-pods.md                              # 7
+  - path: content/en/docs/tasks/debug/debug-application/debug-running-pod.md                       # 8
+  - path: content/en/docs/tasks/debug/debug-application/debug-service.md                           # 9
+  - path: content/en/docs/concepts/configuration/configmap.md                                      # 10
+  - path: content/en/docs/tasks/configure-pod-container/configure-pod-configmap.md                 # 11
+  - path: content/en/docs/tasks/configure-pod-container/assign-memory-resource.md                  # 12
+  - path: content/en/docs/tasks/configure-pod-container/assign-pod-level-resources.md              # 13

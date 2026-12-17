@@ -1,0 +1,9 @@
+# Experiment D12 (a), for step 5: the default chunking (config/chunking.yaml) with long command
+# outputs cut by lines, each part reopening the code block under the repeated context header.
+# Manifests (YAML, JSON) stay whole. Kept or dropped by section-level Recall@5 on the dev split.
+#   python -m kube_assistant.ingestion chunk --settings config/experiments/chunking-split-long-code.yaml --output data/experiments/chunks-split-long-code.jsonl
+version: 1
+max_chars: 1500
+min_chars: 200
+overlap_chars: 200
+split_long_code_blocks: true

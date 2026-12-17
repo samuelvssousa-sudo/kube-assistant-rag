@@ -1,0 +1,25 @@
+# How parsed sections become chunks (ingestion step 4.3, decision D12 in docs/02-architecture.md).
+# These are starting values, not tuned ones: step 5 compares alternatives by section-level
+# Recall@5 on the dev split (metric 6). Labels are page#section, so changing these never
+# invalidates the golden dataset.
+version: 1
+
+# Upper bound of a chunk's text, context header included. BAAI/bge-small-en-v1.5 reads at most
+# 512 tokens and ignores the rest; at ~3 characters per token (YAML, commands), 1500 characters
+# stay under it. Prose (~4 characters per token) lands near 375 tokens. A single code block
+# longer than this is the only thing allowed to exceed it (see split_long_code_blocks).
+max_chars: 1500
+
+# A section whose text is shorter than this (about two lines of the docs) is merged with a
+# neighbour by the small-section rules, when one is allowed.
+min_chars: 200
+
+# When a large section is split, the last paragraph of a part is repeated at the start of the
+# next one if it is at most this long. Code blocks are never repeated.
+overlap_chars: 200
+
+# D12 (b), the default: a code block longer than max_chars stays whole, and `chunk` reports how
+# many chunks are over the limit (their end doesn't reach the embedding; BM25 still sees it).
+# true = D12 (a), the experiment: command outputs are cut by lines, manifests stay whole. See
+# config/experiments/chunking-split-long-code.yaml. Step 5 decides by Recall@5 on dev.
+split_long_code_blocks: false

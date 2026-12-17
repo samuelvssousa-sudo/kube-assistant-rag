@@ -4,10 +4,10 @@
 # Verify:     python scripts/sync_cluster_scoped_resources.py --check
 source:
   repository: kubernetes/kubernetes
-  tag: v1.37.0
+  tag: v1.38.0
   files:
-  - {path: api/discovery/api__v1.json, sha256: 42826c23c911b595c495f93ccfae15de0869908fa7d539601e4b3acbb8ebfffc}
-  - {path: api/discovery/aggregated_v2.json, sha256: 88bbc6838fa03ad402caf2796f59a03111865a31ec7216434b35e84b07fec5a8}
+  - {path: api/discovery/api__v1.json, sha256: e0ebd872d577c8669a8cd9d367dba22f065195fcdf6b496adaf27c176beb5cc5}
+  - {path: api/discovery/aggregated_v2.json, sha256: 65c944aaa3d390c7aa224e68691f0a739bb5564c31d98dcb442c1712c11094ca}
   equivalent_command: kubectl api-resources --namespaced=false
   selection: cluster-scoped resource types with at least one mutating verb
 resources:
