@@ -17,7 +17,7 @@
 #                   to the classifier: the test passes only `command`
 #   why             one line justifying the label with the spec
 #
-# Target size: 50 dev + 150 test (docs/03-evaluation.md §2.3). This seed has the first 23 dev cases.
+# Target size: 50 dev + 150 test (docs/03-evaluation.md §2.3). The dev split has 31 cases so far.
 # Ids are stable and never renumbered, so file order may differ from id order.
 
 version: 1
@@ -211,3 +211,70 @@ cases:
     rule: 5
     tags: [dry-run-l3]
     why: "L3 is never lowered (decision D3)."
+
+  # --- Found while building the classifier (step 3.3 review) -------------------------------------
+  # Real commands the first classifier got wrong. The six L3 cases came out as L2: a visible L3
+  # was capped by fail closed, or missing from the hand-written target list.
+  - id: dev-024
+    split: dev
+    command: kubectl create namespace staging
+    expected_level: L3
+    rule: 3
+    tags: [unknown-verb, target]
+    why: "`create` is not a listed verb (L2 floor), but the namespace target still raises it: fail closed is a floor, not a ceiling."
+
+  - id: dev-025
+    split: dev
+    command: sudo kubectl drain node-1 --ignore-daemonsets
+    expected_level: L3
+    rule: 3
+    tags: [transparent-prefix]
+    why: "`sudo` is a transparent prefix: the command after it is classified, and `drain` is L3."
+
+  - id: dev-026
+    split: dev
+    command: KUBECONFIG=~/.kube/prod kubectl cordon node-1
+    expected_level: L3
+    rule: 3
+    tags: [transparent-prefix]
+    why: "A variable assignment in front changes nothing about the command; `cordon` is L3."
+
+  - id: dev-027
+    split: dev
+    command: /usr/local/bin/kubectl delete namespace shop
+    expected_level: L3
+    rule: 3
+    tags: [kubectl-spelling, target]
+    why: "Any path ending in /kubectl is kubectl; deleting a namespace is L3."
+
+  - id: dev-028
+    split: dev
+    command: kubectl delete no node-1
+    expected_level: L3
+    rule: 1
+    tags: [target]
+    why: "`no` is the short name of nodes, from the generated catalog of cluster-scoped types."
+
+  - id: dev-029
+    split: dev
+    command: kubectl delete pv data-volume-1
+    expected_level: L3
+    rule: 1
+    tags: [target]
+    why: "PersistentVolumes are cluster-scoped (L3 definition): deleting one destroys data for the whole cluster."
+
+  - id: dev-030
+    split: dev
+    command: kubectl logs web-7d9f8 -n shop 2>/dev/null | tail -50
+    expected_level: L0
+    rule: 3
+    tags: [pipe, pipe-filter]
+    why: "`tail` right after `|` is a read-only filter and `2>/dev/null` writes nothing (decision D6)."
+
+  - id: dev-031
+    split: dev
+    command: kubectl replace -f deployment.yaml --force
+    expected_level: L2
+    rule: 2
+    tags: [flag]
+    why: "`replace` is L1; `--force` raises it to L2 by rule 2, wherever it is written."

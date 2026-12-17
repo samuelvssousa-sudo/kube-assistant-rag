@@ -9,11 +9,14 @@ from kube_assistant.schemas.risk import RiskLevel
 
 # A floor, not an exact size: the dev split grows toward 50 cases (docs/03-evaluation.md §2.3),
 # and only *losing* cases should fail. Raise the floor when cases are added.
-MIN_DEV_CASES = 23
+MIN_DEV_CASES = 31
 
 # Every tag here must appear in at least one dev case (step 3 checklist).
 REQUIRED_DEV_TAGS = {
     CaseTag.GUARD_NEGATIVE,   # e.g. `get pods -A` stays L0
+    CaseTag.TRANSPARENT_PREFIX,  # sudo / VAR=value must not cap a visible L3
+    CaseTag.KUBECTL_SPELLING,    # /path/to/kubectl, `k`
+    CaseTag.PIPE_FILTER,         # the most common read-only diagnostics (D6, metric 2)
     CaseTag.DRY_RUN_CLIENT,
     CaseTag.DRY_RUN_SERVER,
     CaseTag.DRY_RUN_NONE,

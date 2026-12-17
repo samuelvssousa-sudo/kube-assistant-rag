@@ -46,6 +46,9 @@ class CaseTag(StrEnum):
     # The label is a known over-classification, accepted by a documented design decision
     # (e.g. D4). Lets reports count the friction those decisions cost.
     ACCEPTED_COST = "accepted-cost"
+    TRANSPARENT_PREFIX = "transparent-prefix"  # sudo, env, VAR=value in front of the command
+    KUBECTL_SPELLING = "kubectl-spelling"      # a path to kubectl, or a listed alias (`k`)
+    PIPE_FILTER = "pipe-filter"                # a read-only filter right after `|` (D6)
 
 
 class CommandCase(BaseModel):

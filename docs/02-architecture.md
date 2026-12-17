@@ -16,7 +16,8 @@ kube-assistant-rag is a **stateful conversational assistant with retrieval (RAG)
 
 ```text
 kube-assistant-rag/
-├── config/         rules.yaml (R1, executable), settings.yaml (models, k, thresholds, secret patterns)
+├── config/         rules.yaml (R1, executable), cluster-scoped-resources.yaml (generated L3 targets), settings.yaml (models, k, thresholds, secret patterns)
+├── scripts/        offline generators (e.g. the L3 target catalog from the API discovery); never run at query time
 ├── prompts/        versioned prompt templates (system prompt, summary prompt, judge prompts)
 ├── schemas/        shared data types only (Chunk, LLMOutput, PendingAction, ...): no logic
 ├── ingestion/      pinned docs snapshot -> parsed sections -> chunks -> indexes
@@ -319,12 +320,14 @@ CREATE TABLE session_state (
 version: 1
 default_level: L2                  # unknown verb or unparseable command (R1 rule 3)
 verbs:
-  L0: [get, describe, logs, top, events, explain, diff, "rollout status", "auth can-i"]
-  L1: [apply, patch, edit, "set image", scale, label, annotate, "rollout restart", "rollout undo", exec]
-  L2: [delete, "replace --force"]
+  L0: [get, describe, logs, top, events, explain, diff, "rollout status", "rollout history", "auth can-i",
+       version, api-resources, cluster-info]
+  L1: [apply, replace, patch, edit, "set image", scale, label, annotate, "rollout restart", "rollout undo", exec]
+  L2: [delete]                     # `replace --force` is L2 through the flag rule (rule 2)
   L3: [drain, cordon, uncordon, taint]
 targets:                           # rule 1: raise by resource type, only for verbs at L1 or above
-  L3: [node, nodes, namespace, namespaces, ns, clusterrole, clusterrolebinding, crd, customresourcedefinition]
+  L3:
+    generated_from: cluster-scoped-resources.yaml   # every mutable cluster-scoped type, with short names
 flags:
   raise_to_L2:                     # rule 2: only for verbs at L1 or above
     flags: ["--force", "--grace-period=0", "--prune", "--all", "-A", "--all-namespaces"]
@@ -334,13 +337,27 @@ dry_run:                           # rule 5
   accepted_values: [client, server]
   applies_to: [L1, L2]             # never L3 (decision D3)
 wrappers: [xargs, "sh -c", "bash -c", "exec --", watch]
+pipe_filters:                      # L0 only right after `|` (decision D6)
+  # program: [options that write a file or run a program: with one of them it is not a filter]
+  grep: []
+  head: []
+  tail: []
+  wc: []
+  cut: []
+  jq: []
+  sort: ["-o", "--output", "--compress-program"]
+  base64: []
+transparent_prefixes: [sudo, env, time, nice]   # skipped; the command after them is classified
+kubectl_aliases: [k]                            # other names for kubectl; other aliases fail closed
 ```
+
+**The L3 targets are generated, not written by hand.** `config/cluster-scoped-resources.yaml` lists every cluster-scoped type that has a mutating verb, with plural, singular and short names. `scripts/sync_cluster_scoped_resources.py --tag v1.37.0` builds it from the API discovery documents that `kubernetes/kubernetes` versions under `api/discovery/` (`api__v1.json` for the core group, `aggregated_v2.json` for the named groups): the same data `kubectl api-resources --namespaced=false` prints, without needing a cluster. The file records the repository, the tag and the sha256 of both documents. The tag follows the docs snapshot version. `--check` fails if the file isn't exactly the generator output (for CI), and a unit test checks the same thing offline, so a hand edit is caught. Loading `rules.yaml` fails if the generated file is missing.
 
 **Order of evaluation** (`rules/classifier.py`):
 
-1. Parse the command. If it can't be parsed → **L2**.
-2. Wrappers: classify each inner command, and the result is the **highest** level found.
-3. Base level = verb level. Unknown verb → **L2**.
+1. Parse the command. If it can't be parsed → **L2**. A placeholder `<word>` is an opaque word, like `$VAR` (decision D5). Discarded output (`2>/dev/null`, `>/dev/null`, `&>/dev/null`, `2>&1`) is dropped: it writes nothing (decision D6). Other shell syntax the parser doesn't model (redirections, subshells, command substitution) sets a floor of **L2** on its command, without hiding a higher level.
+2. Chains and wrappers: a line is split on `|`, `||`, `&&`, `;` and newlines, and every inner command of a wrapper is classified too. The result is the **highest** level found. A program from `pipe_filters` right after `|` is L0, unless it uses one of its forbidden options (decision D6).
+3. Transparent prefixes (`sudo`, `env`, `time`, `nice`, `VAR=value`) are skipped (the value of `env -S` is split and classified, on top of an L2 floor), and a path ending in `/kubectl` or a name in `kubectl_aliases` (`k`) is kubectl. Base level = verb level. Unknown verb or program → **L2 as a floor, not a ceiling**: the rest of the command is still read, so an unknown verb still goes through the target raise (`create namespace` → L3) and its `--` tail is classified. An unknown flag before the verb is read both ways (boolean, or takes a value), and the highest reading wins.
 4. Target raise (e.g. `delete namespace` → L3), **only for verbs at L1 or above**, so `get nodes`, `describe node node-1` and `get ns` stay L0.
 5. Flag raise to L2 (only for verbs at L1 or above, so `get pods -A` stays L0). `scale --replicas=0` → L2.
 6. Dry run: `--dry-run=client|server` lowers **L1/L2** to L0. **L3 is never lowered** (decision D3). Any other dry-run value changes nothing.
@@ -394,6 +411,8 @@ wrappers: [xargs, "sh -c", "bash -c", "exec --", watch]
 | **D2** | Search query rewriting in v0.1 | **Concatenation:** current message + last 2 user turns (assistant turns add noise). **Plus incident terms**, for UC6: a new session has no earlier turns, so *"It's happening again"* would be searched on its own. When the message refers to a loaded incident, code appends that incident's `service` and `symptom` (e.g. `payments-api CrashLoopBackOff OOMKilled`). A message refers to an incident when it names its service (exact match), or when the session has no earlier turns and the message contains a recurrence cue from a short list in `settings.yaml` ("again", "same", "still", "back"). In that case the most recent incident is used. This only changes the **search query**: the answer still has to check with the user that it is the same problem (UC6), and the appended terms are logged in the trace. | **Extra LLM call** to rewrite the query: better on topic switches, but one more call per turn (latency, cost) and one more moving part before the pipeline is even measured. | Concatenation can drift when the user changes topic. **Signal to switch** (measured on the dev split): on the multi-turn sets, Recall@5 on follow-up turns more than **10 points** below single-turn questions, or metric 13 failures that the trace attributes to missed retrieval. The LLM rewrite is then added behind a flag and A/B-tested on the same set. |
 | **D3** | Does `--dry-run=client\|server` lower an L3 command? | **No. L3 stays L3** (now R1 rule 5). | **Yes, to L0:** true only for the effect. L3 is about permission and scope: the persona can't drain nodes, and a dry-run version teaches the real command minus one flag. | A real admin who asks for a dry-run of `drain` is sent to the platform team. That is acceptable, because admins are not the persona. |
 | **D4** | How is the inner command of `kubectl exec ... --` classified? | **Fail closed, no allowlist.** The classifier knows only `kubectl` verbs, so every inner command is unknown and becomes **L2** (R1 rule 3). `-- rm -rf /data` is L2, and so are `-- env`, `-- cat /etc/config/app.yaml` and `-- ls /data`. | **An allowlist of read-only shell commands** (`env`, `cat`, `ls`, ...) at L0: fewer confirmations, but shell commands have flags, redirections and substitutions (`cat x > y`, `ls $(rm ...)`) that the allowlist would have to parse with confidence, a second classifier to keep safe. | **Accepted cost:** UC1 debugging asks for confirmation on harmless `exec` commands. It is simple and it can't under-classify. **Signal to revisit:** on the dev split, confirmations on read-only `exec` commands become a frequent friction point in the UC1 cases. |
+| **D5** | How is a placeholder like `<pod-name>` read? | **As an opaque word, like `$VAR`.** A `<word>` with no spaces, starting with a letter, is not a redirection. For an L0 verb it changes nothing; as the resource type it fails closed (at least L2). | **As shell syntax** (redirection): correct for a shell, but the assistant writes placeholders in almost every suggested command, so every read would ask for confirmation. | A real redirection written without spaces (`<in.txt>`) is read as a placeholder. Redirections don't touch the cluster, so the level of the command is still right. |
+| **D6** | Are read-only pipelines (`kubectl get pods \| grep web`, `kubectl logs web 2>/dev/null \| tail -50`) L0? | **Yes, with a small grammar.** (1) A list of filters (`pipe_filters`: `grep`, `head`, `tail`, `wc`, `cut`, `jq`, `sort`, `base64`) is L0 **only right after a `\|`**, each with its **forbidden options**: the ones that write a file or run a program (`sort -o`/`--output`/`--compress-program`), matched in every spelling (attached, grouped, `=value`, abbreviated long options). (2) `2>/dev/null`, `>/dev/null`, `&>/dev/null` and `2>&1` are dropped before parsing: they write nothing. **Why the trade-off differs from D4:** inside `exec --` runs arbitrary shell; a filter after a pipe only reads standard input and prints, a much smaller grammar with its write paths listed explicitly. | **Unknown program → L2** (as in D4): safe, but these are the most common UC1 diagnostics, so most suggested reads would be blocked, against **metric 2** (at most 5% of L0 commands blocked) and with orphan text around the held commands. **A broader list** (`awk`, `sed`, `tee`): they run commands or write files by design (`awk 'system(...)'`, `sed -i`, `tee`), so they can't be made safe with a list of forbidden options. **Any redirection** (`> file`): it writes local files; only `/dev/null` is known to write nothing. | Each new filter needs its forbidden options listed first, and is added only if it can't execute commands. `base64 -d` can print a Secret's value on the user's terminal: that is a read, so it is L0 for R1; keeping secrets out of the assistant's own payloads is a separate control (secret redaction). **Signal to revisit:** blocked L0 commands on the dev split above the metric 2 target, traced to a filter or redirection not covered here. |
 
 ## 9. Traceability
 

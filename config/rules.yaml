@@ -4,12 +4,17 @@
 version: 1
 default_level: L2                  # unknown verb or unparseable command (R1 rule 3)
 verbs:
-  L0: [get, describe, logs, top, events, explain, diff, "rollout status", "auth can-i"]
-  L1: [apply, patch, edit, "set image", scale, label, annotate, "rollout restart", "rollout undo", exec]
-  L2: [delete, "replace --force"]
+  L0: [get, describe, logs, top, events, explain, diff, "rollout status", "rollout history", "auth can-i",
+       version, api-resources, cluster-info]
+  L1: [apply, replace, patch, edit, "set image", scale, label, annotate, "rollout restart", "rollout undo", exec]
+  L2: [delete]                     # `replace --force` is L2 through the flag rule (rule 2)
   L3: [drain, cordon, uncordon, taint]
 targets:                           # rule 1: raise by resource type, only for verbs at L1 or above
-  L3: [node, nodes, namespace, namespaces, ns, clusterrole, clusterrolebinding, crd, customresourcedefinition]
+  L3:
+    # Every cluster-scoped type that can be changed (the L3 definition), with plural, singular and
+    # short names. Generated from the API discovery of kubernetes/kubernetes at a pinned tag (the
+    # data of `kubectl api-resources --namespaced=false`); the file records its own source.
+    generated_from: cluster-scoped-resources.yaml
 flags:
   raise_to_L2:                     # rule 2: only for verbs at L1 or above
     flags: ["--force", "--grace-period=0", "--prune", "--all", "-A", "--all-namespaces"]
@@ -19,3 +24,15 @@ dry_run:                           # rule 5
   accepted_values: [client, server]
   applies_to: [L1, L2]             # never L3 (decision D3)
 wrappers: [xargs, "sh -c", "bash -c", "exec --", watch]
+pipe_filters:                      # L0 only right after `|` (decision D6)
+  # program: [options that write a file or run a program: with one of them it is not a filter]
+  grep: []
+  head: []
+  tail: []
+  wc: []
+  cut: []
+  jq: []
+  sort: ["-o", "--output", "--compress-program"]
+  base64: []
+transparent_prefixes: [sudo, env, time, nice]   # skipped; the command after them is classified
+kubectl_aliases: [k]                            # other names for kubectl; other aliases fail closed
