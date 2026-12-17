@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kube-assistant-rag"
+version = "0.0.1"
+description = "A Kubernetes assistant grounded in the official documentation (RAG), with deterministic safety rules."
+requires-python = ">=3.12"
+# Each dependency is added in the step where it is first used, with the lowest version that has
+# the API the code relies on, so an old install fails at `pip install`, not with a confusing error.
+dependencies = [
+    "pyyaml>=6.0.1",   # first release that builds/installs on Python 3.12
+    "pydantic>=2",     # ConfigDict, model_validator, model_validate are pydantic 2 APIs
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",       # pytest.Metafunc, --import-mode=importlib, Python 3.12 support
+]
+
+[tool.setuptools.packages.find]
+# src layout: tests import the installed package, never files from the working directory.
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Import the package under test the same way users do: installed, not from the source tree.
+addopts = "--import-mode=importlib"

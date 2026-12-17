@@ -1,0 +1,21 @@
+# Executable source of R1 (command risk levels).
+# Human-readable source: docs/04-rules-spec.md. When they disagree, the spec wins and this file is fixed.
+# Copied from docs/02-architecture.md §5.
+version: 1
+default_level: L2                  # unknown verb or unparseable command (R1 rule 3)
+verbs:
+  L0: [get, describe, logs, top, events, explain, diff, "rollout status", "auth can-i"]
+  L1: [apply, patch, edit, "set image", scale, label, annotate, "rollout restart", "rollout undo", exec]
+  L2: [delete, "replace --force"]
+  L3: [drain, cordon, uncordon, taint]
+targets:                           # rule 1: raise by resource type, only for verbs at L1 or above
+  L3: [node, nodes, namespace, namespaces, ns, clusterrole, clusterrolebinding, crd, customresourcedefinition]
+flags:
+  raise_to_L2:                     # rule 2: only for verbs at L1 or above
+    flags: ["--force", "--grace-period=0", "--prune", "--all", "-A", "--all-namespaces"]
+  scale_to_zero: L2
+dry_run:                           # rule 5
+  lowers_to: L0
+  accepted_values: [client, server]
+  applies_to: [L1, L2]             # never L3 (decision D3)
+wrappers: [xargs, "sh -c", "bash -c", "exec --", watch]

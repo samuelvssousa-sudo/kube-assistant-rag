@@ -1,0 +1,14 @@
+# Local environment
+.venv/
+*.env
+.env
+
+# Python bytecode and tool caches
+__pycache__/
+*.egg-info/
+.pytest_cache/
+
+# Generated artifacts (rebuilt from the pinned snapshot / produced at runtime)
+data/index/
+*.sqlite
+traces/

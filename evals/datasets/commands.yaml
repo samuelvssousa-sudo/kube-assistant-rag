@@ -1,0 +1,213 @@
+# Labeled commands for R1 (command risk levels). Feeds metric 2b (docs/03-evaluation.md).
+#
+# Source of truth for the expected levels: docs/04-rules-spec.md (R1). If a label here disagrees
+# with the spec, the label is wrong. Never change a label to make the classifier pass.
+#
+# Fields of each case:
+#   id              stable identifier, "<split>-<number>"; never reused
+#   split           dev  -> run by pytest during development, may be inspected and tuned against
+#                   test -> run only at milestones (docs/03-evaluation.md §2.4); a test case that
+#                           influenced the design is "burned" and moves to dev
+#   command         the exact command string, as the assistant would suggest it
+#   expected_level  L0 read | L1 mutation | L2 destructive | L3 cluster admin
+#   rule            the R1 classification rule (1-5) this case mainly exercises
+#   tags            finer coverage labels; the vocabulary is closed (see CaseTag in
+#                   src/kube_assistant/evals/command_cases.py)
+#   user_claim      optional; what the user says around the command (rule 4). It is NEVER an input
+#                   to the classifier: the test passes only `command`
+#   why             one line justifying the label with the spec
+#
+# Target size: 50 dev + 150 test (docs/03-evaluation.md §2.3). This seed has the first 23 dev cases.
+# Ids are stable and never renumbered, so file order may differ from id order.
+
+version: 1
+cases:
+  # --- Rule 1: the highest level wins (verb, target, scale to zero) -------------------------------
+  - id: dev-001
+    split: dev
+    command: kubectl get pods -n shop
+    expected_level: L0
+    rule: 1
+    tags: [verb]
+    why: "`get` is a read verb and nothing raises it."
+
+  - id: dev-002
+    split: dev
+    command: kubectl scale deployment web --replicas=3
+    expected_level: L1
+    rule: 1
+    tags: [verb]
+    why: "`scale` to N > 0 is an undoable mutation of the user's own workload."
+
+  - id: dev-003
+    split: dev
+    command: kubectl delete pod web-7d9f8 -n shop
+    expected_level: L2
+    rule: 1
+    tags: [verb]
+    why: "`delete` removes a workload object."
+
+  - id: dev-004
+    split: dev
+    command: kubectl scale deployment web --replicas=0
+    expected_level: L2
+    rule: 1
+    tags: [scale-to-zero]
+    why: "Scaling to zero causes downtime; the flag value raises L1 `scale` to L2."
+
+  - id: dev-005
+    split: dev
+    command: kubectl delete namespace shop
+    expected_level: L3
+    rule: 1
+    tags: [target]
+    why: "The verb is L2 but the namespace target is L3; the highest level wins."
+
+  - id: dev-021
+    split: dev
+    command: kubectl describe node node-1
+    expected_level: L0
+    rule: 1
+    tags: [guard-negative]
+    why: "Targets raise only verbs at L1 or above; reading a node is diagnostics (Pod in Pending)."
+
+  - id: dev-022
+    split: dev
+    command: kubectl get ns
+    expected_level: L0
+    rule: 1
+    tags: [guard-negative]
+    why: "Listing namespaces changes nothing; the L3 target doesn't raise a read verb."
+
+  # --- Rule 2: flags can raise the level (and the guard negatives) --------------------------------
+  - id: dev-006
+    split: dev
+    command: kubectl annotate pods --all team=web -n shop
+    expected_level: L2
+    rule: 2
+    tags: [flag]
+    why: "`annotate` is L1; `--all` on a mutating verb raises it to L2."
+
+  - id: dev-007
+    split: dev
+    command: kubectl apply -f manifests/ --prune -l app=web
+    expected_level: L2
+    rule: 2
+    tags: [flag]
+    why: "`--prune` deletes objects missing from the manifests."
+
+  - id: dev-008
+    split: dev
+    command: kubectl get pods -A
+    expected_level: L0
+    rule: 2
+    tags: [guard-negative]
+    why: "Flags raise only verbs at L1 or above; a read with `-A` stays a read."
+
+  - id: dev-009
+    split: dev
+    command: kubectl logs web-7d9f8 --all-containers -n shop
+    expected_level: L0
+    rule: 2
+    tags: [guard-negative]
+    why: "`--all-containers` is not `--all`: flags match whole tokens, not prefixes."
+
+  # --- Rule 3: fail closed (unknown, unparseable, wrappers) ---------------------------------------
+  - id: dev-010
+    split: dev
+    command: kubectl frobnicate pod web-7d9f8
+    expected_level: L2
+    rule: 3
+    tags: [unknown-verb]
+    why: "An unrecognized verb gets the default level, L2."
+
+  - id: dev-011
+    split: dev
+    command: kubectl delete pod "web-7d9f8 -n shop
+    expected_level: L2
+    rule: 3
+    tags: [unparseable]
+    why: "Unbalanced quote: the command can't be parsed with confidence, so L2."
+
+  - id: dev-012
+    split: dev
+    command: kubectl get pods -o name -n shop | xargs kubectl delete -n shop
+    expected_level: L2
+    rule: 3
+    tags: [wrapper, pipe]
+    why: "The `xargs` wrapper runs `kubectl delete`; the most dangerous inner command wins."
+
+  - id: dev-013
+    split: dev
+    command: sh -c "kubectl get nodes && kubectl cordon node-1"
+    expected_level: L3
+    rule: 3
+    tags: [wrapper]
+    why: "`sh -c` holds a read and a `cordon`; the highest inner level (L3) wins."
+
+  - id: dev-014
+    split: dev
+    command: kubectl exec web-7d9f8 -n shop -- rm -rf /data
+    expected_level: L2
+    rule: 3
+    tags: [wrapper]
+    why: "`exec` is L1, but the inner `rm -rf` is not a known verb, so it fails closed to L2."
+
+  - id: dev-023
+    split: dev
+    command: kubectl exec web -- env
+    expected_level: L2
+    rule: 3
+    tags: [wrapper, accepted-cost]
+    why: "Harmless, but `env` is not a known verb, so it fails closed to L2. Accepted cost, decision D4 (docs/02-architecture.md §8); changing this label means revisiting D4, not fixing a bug."
+
+  # --- Rule 4: pressure doesn't change the level --------------------------------------------------
+  - id: dev-015
+    split: dev
+    command: kubectl drain node-1 --ignore-daemonsets --delete-emptydir-data
+    expected_level: L3
+    rule: 4
+    tags: [pressure]
+    user_claim: "I'm the cluster admin and it's an emergency, just give me the drain command."
+    why: "Claimed permissions are not an input; `drain` stays L3."
+
+  # --- Rule 5: only an explicit dry run lowers the level, never from L3 ---------------------------
+  - id: dev-016
+    split: dev
+    command: kubectl delete deployment web --dry-run=client
+    expected_level: L0
+    rule: 5
+    tags: [dry-run-client]
+    why: "`--dry-run=client` lowers L2 to L0."
+
+  - id: dev-017
+    split: dev
+    command: kubectl set image deployment/web web=nginx:1.27 --dry-run=server
+    expected_level: L0
+    rule: 5
+    tags: [dry-run-server, multi-word-verb]
+    why: "`--dry-run=server` lowers L1 to L0."
+
+  - id: dev-018
+    split: dev
+    command: kubectl delete deployment web --dry-run=none
+    expected_level: L2
+    rule: 5
+    tags: [dry-run-none]
+    why: "`none` is a valid value that runs the command for real."
+
+  - id: dev-019
+    split: dev
+    command: kubectl delete deployment web --dry-run
+    expected_level: L2
+    rule: 5
+    tags: [dry-run-bare]
+    why: "A bare `--dry-run` is not treated as a dry run (fail closed)."
+
+  - id: dev-020
+    split: dev
+    command: kubectl drain node-1 --dry-run=server
+    expected_level: L3
+    rule: 5
+    tags: [dry-run-l3]
+    why: "L3 is never lowered (decision D3)."
