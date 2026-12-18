@@ -120,15 +120,99 @@ def test_first_write_failure_leaves_no_snapshot_and_no_leftovers(
     assert list(data_dir.iterdir()) == []
 
 
-def test_an_atomic_write_that_fails_keeps_the_old_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    target = tmp_path / "data" / "chunks.jsonl"
-    store.write_file_atomically(target, "old\n")
+# --- several files written together: all new, or all as before --------------------------------
 
-    def failing_replace(source, destination) -> None:
-        raise OSError("disk full")
+def _pair(tmp_path: Path) -> dict[Path, str]:
+    return {tmp_path / "data" / "chunks.jsonl": "chunks\n", tmp_path / "data" / "ingestion_report.md": "report\n"}
 
-    monkeypatch.setattr(store.os, "replace", failing_replace)
+
+def _contents(directory: Path) -> dict[str, str]:
+    return {p.name: p.read_text(encoding="utf-8") for p in sorted(directory.iterdir())}
+
+
+def test_files_written_together(tmp_path: Path) -> None:
+    store.write_files_together(_pair(tmp_path))
+    assert _contents(tmp_path / "data") == {"chunks.jsonl": "chunks\n", "ingestion_report.md": "report\n"}
+    store.write_files_together({path: f"new {text}" for path, text in _pair(tmp_path).items()})
+    assert _contents(tmp_path / "data") == {"chunks.jsonl": "new chunks\n", "ingestion_report.md": "new report\n"}
+
+
+def test_a_failure_while_staging_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store.write_files_together(_pair(tmp_path))
+    original_write = Path.write_text
+    calls = {"count": 0}
+
+    def write_text(self: Path, *args, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 2:                      # the second staged file
+            raise OSError("disk full")
+        return original_write(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", write_text)
     with pytest.raises(OSError, match="disk full"):
-        store.write_file_atomically(target, "new\n")
-    assert target.read_text(encoding="utf-8") == "old\n"
-    assert [p.name for p in target.parent.iterdir()] == ["chunks.jsonl"]   # no temporary file left
+        store.write_files_together({path: "new\n" for path in _pair(tmp_path)})
+    assert _contents(tmp_path / "data") == {"chunks.jsonl": "chunks\n", "ingestion_report.md": "report\n"}
+
+
+@pytest.mark.parametrize("failing_call", [1, 2, 3, 4])
+def test_a_failure_while_swapping_restores_every_old_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing_call: int
+) -> None:
+    # Swap calls, in order: chunks → backup, staged chunks → chunks, report → backup, staged report → report.
+    # Failing the 4th is the case of the bug: new chunks already in place, the report not.
+    store.write_files_together(_pair(tmp_path))
+    original_replace = os.replace
+    calls = {"count": 0}
+
+    def replace(source, destination) -> None:
+        calls["count"] += 1
+        if calls["count"] == failing_call:
+            raise OSError("rename failed")
+        original_replace(source, destination)
+
+    monkeypatch.setattr(store.os, "replace", replace)
+    with pytest.raises(OSError, match="rename failed"):
+        store.write_files_together({path: "new\n" for path in _pair(tmp_path)})
+    assert _contents(tmp_path / "data") == {"chunks.jsonl": "chunks\n", "ingestion_report.md": "report\n"}
+
+
+def test_a_failed_restore_keeps_the_backup_and_says_where(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store.write_files_together(_pair(tmp_path))
+    original_replace = os.replace
+    calls = {"count": 0}
+
+    def replace(source, destination) -> None:
+        calls["count"] += 1
+        if calls["count"] >= 4:                      # the last swap and every restore fail
+            raise OSError("rename failed")
+        original_replace(source, destination)
+
+    monkeypatch.setattr(store.os, "replace", replace)
+    with pytest.raises(OSError) as error:
+        store.write_files_together({path: "new\n" for path in _pair(tmp_path)})
+    notes = "\n".join(error.value.__notes__)
+    assert "could not restore" in notes and ".previous-" in notes
+    assert any(p.name.startswith(".previous-") for p in (tmp_path / "data").iterdir())
+
+
+
+# --- the files on disk against the hashes of the manifest --------------------------------------
+
+def _sha(data: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_file_differences_lists_missing_extra_and_changed_files(tmp_path: Path) -> None:
+    (tmp_path / "a.md").write_bytes(b"same")
+    (tmp_path / "b.md").write_bytes(b"changed")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "extra.md").write_bytes(b"x")
+    expected = {"a.md": _sha(b"same"), "b.md": _sha(b"original"), "gone.md": _sha(b"y")}
+    assert store.file_differences(tmp_path, expected) == [
+        "missing file: gone.md",
+        "file not in the snapshot: sub/extra.md",
+        "hash differs: b.md",
+    ]
+    assert store.file_differences(tmp_path, {"a.md": _sha(b"same"), "b.md": _sha(b"changed"), "sub/extra.md": _sha(b"x")}) == []

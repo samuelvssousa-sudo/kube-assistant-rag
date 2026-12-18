@@ -5,6 +5,7 @@ a network failure never leaves a partial snapshot, and data/SOURCE.md carries th
 attribution of the compliance requirements (docs/03-evaluation.md §5).
 """
 
+import os
 from pathlib import Path
 
 import pytest
@@ -180,12 +181,69 @@ def test_parse_without_a_snapshot_fails(root: Path, capsys: pytest.CaptureFixtur
     assert "fetch" in capsys.readouterr().err
 
 
-def test_parse_stops_on_an_unknown_shortcode(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert _run(root, "fetch") == 0
-    page = root / "data" / "snapshot" / "files" / PAGE
-    page.write_text(page.read_text(encoding="utf-8") + "\n{{< mermaid >}}\n", encoding="utf-8")
+def test_parse_stops_on_a_page_it_cannot_read(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The fetch only checks shortcode names; pairing is the parser's job.
+    repo = {**REPO, PAGE: REPO[PAGE] + "\n{{< note >}}\nNever closed.\n"}
+    assert _run(root, "fetch", repo=repo) == 0
     assert _run(root, "parse") == 1
-    assert "unknown shortcode 'mermaid'" in capsys.readouterr().err
+    assert "'note' is never closed" in capsys.readouterr().err
+
+
+# --- the snapshot on disk must be the one the manifest describes ------------------------------
+
+def _tamper(root: Path, path: str = PAGE) -> None:
+    """What an editor saving a file by accident does: the bytes change, the manifest doesn't."""
+    page = root / "data" / "snapshot" / "files" / path
+    page.write_text(page.read_text(encoding="utf-8") + "\nAn extra line.\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "command", [["parse"], ["chunk", "--output", "data/experiments/chunks.jsonl"], ["build"]], ids=["parse", "chunk", "build"]
+)
+def test_every_command_that_reads_the_snapshot_refuses_a_changed_file(
+    root: Path, capsys: pytest.CaptureFixture[str], command: list[str]
+) -> None:
+    _project(root)
+    assert _run(root, "fetch") == 0
+    _tamper(root)
+    capsys.readouterr()
+    assert _run(root, *command) == 1
+    err = capsys.readouterr().err
+    assert f"hash differs: {PAGE}" in err
+    assert "python -m kube_assistant.ingestion fetch" in err
+    assert not _chunks_file(root).exists() and not (root / "data" / "ingestion_report.md").exists()
+    assert not (root / "data" / "experiments").exists()
+
+
+def test_a_tampered_snapshot_keeps_the_previous_build(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _project(root)
+    assert _run(root, "fetch") == 0
+    assert _run(root, "build") == 0
+    before = (_chunks_file(root).read_bytes(), (root / "data" / "ingestion_report.md").read_bytes())
+    _tamper(root)
+    assert _run(root, "build") == 1
+    assert (_chunks_file(root).read_bytes(), (root / "data" / "ingestion_report.md").read_bytes()) == before
+
+
+def test_missing_and_extra_files_are_listed_together(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _project(root)
+    assert _run(root, "fetch") == 0
+    files = root / "data" / "snapshot" / "files"
+    (files / EXAMPLE).unlink()
+    (files / "content" / "en" / "stray.md").write_text("x", encoding="utf-8")
+    capsys.readouterr()
+    assert _run(root, "build") == 1
+    err = capsys.readouterr().err
+    assert f"missing file: {EXAMPLE}" in err and "file not in the snapshot: content/en/stray.md" in err
+
+
+def test_a_missing_manifest_is_refused(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _project(root)
+    assert _run(root, "fetch") == 0
+    (root / "data" / "snapshot" / "manifest.yaml").unlink()
+    capsys.readouterr()
+    assert _run(root, "build") == 1
+    assert "manifest" in capsys.readouterr().err
 
 
 # --- chunk (step 4.3) --------------------------------------------------------------------------
@@ -197,36 +255,112 @@ def _chunks_file(root: Path) -> Path:
     return root / "data" / "chunks.jsonl"
 
 
-def test_chunk_writes_the_same_file_twice(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+EXPERIMENT_OUTPUT = Path("data") / "experiments" / "chunks.jsonl"
+
+
+def _experiment(root: Path) -> Path:
+    return root / EXPERIMENT_OUTPUT
+
+
+def test_chunk_writes_the_same_experiment_file_twice(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (root / "config" / "chunking.yaml").write_text(CHUNKING, encoding="utf-8")
     assert _run(root, "fetch") == 0
-    assert _run(root, "chunk") == 0
-    first = _chunks_file(root).read_bytes()
-    assert _run(root, "chunk") == 0
-    assert _chunks_file(root).read_bytes() == first
+    assert _run(root, "chunk", "--output", str(EXPERIMENT_OUTPUT)) == 0
+    first = _experiment(root).read_bytes()
+    assert _run(root, "chunk", "--output", str(EXPERIMENT_OUTPUT)) == 0
+    assert _experiment(root).read_bytes() == first
     out = capsys.readouterr().out
-    assert "wrote 1 chunks from 1 pages to data/chunks.jsonl (sha256 " in out
+    assert "wrote 1 chunks from 1 pages to data/experiments/chunks.jsonl (sha256 " in out
     assert b'"chunk_id":"demo-page:_overview:0"' in first
     assert b"Example file: `pods/demo.yaml`" in first
 
 
-def test_chunk_without_a_snapshot_writes_nothing(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    (root / "config" / "chunking.yaml").write_text(CHUNKING, encoding="utf-8")
-    assert _run(root, "chunk") == 1
-    assert "fetch" in capsys.readouterr().err
-    assert not _chunks_file(root).exists()
+def test_chunk_requires_an_output(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # Only `build` writes the official artifacts, after its checks: `chunk` is for experiments.
+    with pytest.raises(SystemExit) as error:
+        _run(root, "chunk")
+    assert error.value.code == 2
+    assert "--output" in capsys.readouterr().err
 
 
-def test_chunk_stops_on_an_unknown_shortcode_and_keeps_the_old_file(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_chunk_writes_under_data_experiments_and_creates_the_folder(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     (root / "config" / "chunking.yaml").write_text(CHUNKING, encoding="utf-8")
     assert _run(root, "fetch") == 0
-    assert _run(root, "chunk") == 0
-    before = _chunks_file(root).read_bytes()
-    page = root / "data" / "snapshot" / "files" / PAGE
-    page.write_text(page.read_text(encoding="utf-8") + "\n{{< mermaid >}}\n", encoding="utf-8")
-    assert _run(root, "chunk") == 1
-    assert "unknown shortcode 'mermaid'" in capsys.readouterr().err
-    assert _chunks_file(root).read_bytes() == before
+    assert not (root / "data" / "experiments").exists()
+    assert _run(root, "chunk", "--output", "data/experiments/x.jsonl") == 0
+    assert (root / "data" / "experiments" / "x.jsonl").read_text(encoding="utf-8").startswith('{"chunk_id":')
+
+
+# An allowlist, not a denylist: a typo in --output must never overwrite a file of the project.
+@pytest.mark.parametrize(
+    "output",
+    [
+        "data/snapshot/manifest.yaml",          # the proof of origin of the knowledge base
+        "config/rules.yaml",                    # the R1 safety configuration
+        "data/experiments/../chunks.jsonl",     # escapes the folder
+        "data/chunks.jsonl",                    # the official artifacts: only `build` writes them
+        "data/ingestion_report.md",
+        "data/experiments",                     # the folder itself is not a file in it
+    ],
+)
+def test_chunk_refuses_any_output_outside_data_experiments(
+    root: Path, capsys: pytest.CaptureFixture[str], output: str
+) -> None:
+    (root / "config" / "chunking.yaml").write_text(CHUNKING, encoding="utf-8")
+    (root / "config" / "rules.yaml").write_text("version: 1\n", encoding="utf-8")
+    assert _run(root, "fetch") == 0
+    protected = [root / "data" / "snapshot" / "manifest.yaml", root / "config" / "rules.yaml"]
+    before = {path: path.read_bytes() for path in protected}
+    capsys.readouterr()
+
+    assert _run(root, "chunk", "--output", output) == 1
+    assert f"error: --output must be under data/experiments/ (got {output})" in capsys.readouterr().err
+    assert {path: path.read_bytes() for path in protected} == before          # byte for byte
+    assert not _chunks_file(root).exists() and not (root / "data" / "ingestion_report.md").exists()
+
+
+def _link_directory(link: Path, target: Path) -> None:
+    """A symbolic link; on Windows without that privilege, a junction (which resolve() follows too)."""
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+
+
+def test_chunk_refuses_a_link_out_of_data_experiments(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # resolve() follows the link: data/experiments/config points to config/, so the file is there.
+    (root / "config" / "chunking.yaml").write_text(CHUNKING, encoding="utf-8")
+    (root / "config" / "rules.yaml").write_text("version: 1\n", encoding="utf-8")
+    assert _run(root, "fetch") == 0
+    (root / "data" / "experiments").mkdir()
+    _link_directory(root / "data" / "experiments" / "config", root / "config")
+    assert _run(root, "chunk", "--output", "data/experiments/config/rules.yaml") == 1
+    assert "must be under data/experiments/" in capsys.readouterr().err
+    assert (root / "config" / "rules.yaml").read_text(encoding="utf-8") == "version: 1\n"
+
+
+def test_chunk_without_a_snapshot_writes_nothing(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (root / "config" / "chunking.yaml").write_text(CHUNKING, encoding="utf-8")
+    assert _run(root, "chunk", "--output", str(EXPERIMENT_OUTPUT)) == 1
+    assert "fetch" in capsys.readouterr().err
+    assert not _experiment(root).exists()
+
+
+def test_chunk_stops_on_a_page_it_cannot_read_and_keeps_the_old_file(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (root / "config" / "chunking.yaml").write_text(CHUNKING, encoding="utf-8")
+    assert _run(root, "fetch") == 0
+    assert _run(root, "chunk", "--output", str(EXPERIMENT_OUTPUT)) == 0
+    before = _experiment(root).read_bytes()
+    assert _run(root, "fetch", repo={**REPO, PAGE: REPO[PAGE] + "\n{{< note >}}\nNever closed.\n"}) == 0
+    assert _run(root, "chunk", "--output", str(EXPERIMENT_OUTPUT)) == 1
+    assert "'note' is never closed" in capsys.readouterr().err
+    assert _experiment(root).read_bytes() == before
 
 
 def test_chunk_reports_chunks_over_the_limit_and_accepts_experiment_settings(
@@ -236,8 +370,91 @@ def test_chunk_reports_chunks_over_the_limit_and_accepts_experiment_settings(
     experiment = root / "config" / "experiment.yaml"
     experiment.write_text(CHUNKING + "split_long_code_blocks: true\n", encoding="utf-8")
     assert _run(root, "fetch") == 0
-    assert _run(root, "chunk") == 0
+    assert _run(root, "chunk", "--output", str(EXPERIMENT_OUTPUT)) == 0
     assert "0 chunks over max_chars (1500)" in capsys.readouterr().out
     output = root / "data" / "experiments" / "chunks-split.jsonl"
     assert _run(root, "chunk", "--settings", str(experiment), "--output", str(output)) == 0
     assert output.exists() and "chunks-split.jsonl" in capsys.readouterr().out
+
+
+# --- build (step 4.4) --------------------------------------------------------------------------
+
+CHECKS = "version: 1\nlabel_documents:\n  - docs/*.md\n"
+
+
+def _project(root: Path, document: str = "The example section is `demo-page#part`.\n") -> None:
+    """The configuration and documents a build reads, besides the snapshot."""
+    (root / "config" / "chunking.yaml").write_text(CHUNKING, encoding="utf-8")
+    (root / "config" / "ingestion-checks.yaml").write_text(CHECKS, encoding="utf-8")
+    (root / "docs").mkdir(exist_ok=True)
+    (root / "docs" / "plan.md").write_text(document, encoding="utf-8")
+
+
+def test_build_from_zero_takes_two_commands(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _project(root)
+    assert _run(root, "fetch") == 0
+    assert _run(root, "build") == 0
+    out = capsys.readouterr().out
+    assert "ok: all checks passed" in out
+    assert "wrote data/chunks.jsonl" in out and "wrote data/ingestion_report.md" in out
+    report = (root / "data" / "ingestion_report.md").read_text(encoding="utf-8")
+    assert "| demo-page |" in report and "| code_sample | 1 |" in report
+    first = (_chunks_file(root).read_bytes(), report)
+    assert _run(root, "build") == 0
+    assert (_chunks_file(root).read_bytes(), (root / "data" / "ingestion_report.md").read_text(encoding="utf-8")) == first
+
+
+def test_a_failed_check_stops_the_build_and_writes_nothing(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _project(root)
+    assert _run(root, "fetch") == 0
+    assert _run(root, "build") == 0
+    before = _chunks_file(root).read_bytes()
+    (root / "docs" / "plan.md").write_text("A broken label: `demo-page#nope`.\n", encoding="utf-8")
+    capsys.readouterr()
+    assert _run(root, "build") == 1
+    err = capsys.readouterr().err
+    assert "docs/plan.md:1: demo-page#nope: no such section" in err
+    assert "nothing was written" in err
+    assert _chunks_file(root).read_bytes() == before
+
+
+def test_build_without_a_snapshot_fails(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _project(root)
+    assert _run(root, "build") == 1
+    assert "fetch" in capsys.readouterr().err
+    assert not (root / "data" / "ingestion_report.md").exists()
+
+
+# --- a corrupted file is an error message, never a traceback -----------------------------------
+
+@pytest.mark.parametrize("command", [["parse"], ["build"]], ids=["parse", "build"])
+def test_a_corrupted_manifest_is_a_clean_error(root: Path, capsys: pytest.CaptureFixture[str], command: list[str]) -> None:
+    _project(root)
+    assert _run(root, "fetch") == 0
+    (root / "data" / "snapshot" / "manifest.yaml").write_text("files: [unclosed\n", encoding="utf-8")
+    capsys.readouterr()
+    assert _run(root, *command) == 1                       # returned: no exception left main
+    err = capsys.readouterr().err
+    assert err.startswith("error: invalid file: data/snapshot/manifest.yaml: not valid YAML")
+    assert "run `python -m kube_assistant.ingestion fetch` to restore it" in err
+    assert "Traceback" not in err
+    assert not _chunks_file(root).exists()
+
+
+@pytest.mark.parametrize(
+    "text, reason",
+    [("max_chars: [\n", "not valid YAML"), (CHUNKING.replace("1500", "lots"), "max_chars: Input should be a valid integer")],
+    ids=["yaml", "schema"],
+)
+def test_a_corrupted_chunking_file_is_a_clean_error(
+    root: Path, capsys: pytest.CaptureFixture[str], text: str, reason: str
+) -> None:
+    _project(root)
+    assert _run(root, "fetch") == 0
+    (root / "config" / "chunking.yaml").write_text(text, encoding="utf-8")
+    capsys.readouterr()
+    assert _run(root, "build") == 1
+    err = capsys.readouterr().err
+    assert err.startswith("error: invalid file: config/chunking.yaml: ") and reason in err
+    assert "Traceback" not in err
+    assert not _chunks_file(root).exists()

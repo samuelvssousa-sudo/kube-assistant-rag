@@ -13,11 +13,13 @@ from pydantic import ValidationError
 
 from kube_assistant.ingestion.chunker import (
     ChunkingSettings,
+    chunk_body,
     chunk_page,
     chunk_pages,
     load_chunking_settings,
     oversize_chunks,
     render_chunks,
+    undersize_chunks,
 )
 from kube_assistant.ingestion.parser import ParsedPage, parse_page
 from kube_assistant.ingestion.site import SiteData
@@ -314,6 +316,15 @@ def test_alternative_anchors_are_the_union_of_the_chunk_sections() -> None:
     assert [(tuple(c.section_anchors), tuple(c.alternative_anchors)) for c in chunks] == [
         (("_overview",), ()), (("a", "b"), ("old-a", "old-b")), (("c",), ())
     ]
+
+
+def test_small_is_measured_on_the_body_without_the_context_header() -> None:
+    # One measure for the merge rules and the report: the header can't make a small chunk look big.
+    chunks = _chunks(f"{NORMAL}\n\n## A section title long enough to pass min chars alone\n\n{SHORT}\n")
+    small = chunks[-1]
+    assert chunk_body(small.text) == SHORT
+    assert len(small.text) >= SETTINGS.min_chars > len(chunk_body(small.text))
+    assert undersize_chunks(chunks, SETTINGS) == [small.chunk_id]
 
 
 # --- determinism and output --------------------------------------------------------------------

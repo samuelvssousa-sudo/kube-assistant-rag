@@ -28,10 +28,11 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from kube_assistant.ingestion.front_matter import split_front_matter
 from kube_assistant.ingestion import shortcodes as _shortcodes
+from kube_assistant.ingestion.front_matter import split_front_matter
 from kube_assistant.ingestion.shortcodes import Shortcode, find_shortcodes
 from kube_assistant.schemas.release import KubernetesRelease
+from kube_assistant.yaml_files import load_yaml_model
 
 # --- where things live in kubernetes/website ---------------------------------------------------
 
@@ -123,7 +124,7 @@ class KnowledgeBaseSource(BaseModel):
 
 
 def load_knowledge_base_source(path: Path) -> KnowledgeBaseSource:
-    return KnowledgeBaseSource.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    return load_yaml_model(path, KnowledgeBaseSource)
 
 
 # --- shortcode → files -------------------------------------------------------------------------
@@ -382,6 +383,15 @@ MANIFEST_HEADER = (
     "# The exact files the knowledge base is built from: the pages of config/knowledge-base.yaml\n"
     "# and every file their shortcodes reference (discovered, not listed), with sha256 hashes.\n"
 )
+
+
+# The repair for a snapshot on disk that doesn't match its manifest, or a broken manifest.
+RESTORE_HINT = "run `python -m kube_assistant.ingestion fetch` to restore it"
+
+
+def load_manifest(path: Path) -> SnapshotManifest:
+    """Read ``data/snapshot/manifest.yaml`` back: the inverse of ``render_manifest``."""
+    return load_yaml_model(path, SnapshotManifest, hint=RESTORE_HINT)
 
 
 def render_manifest(manifest: SnapshotManifest) -> str:

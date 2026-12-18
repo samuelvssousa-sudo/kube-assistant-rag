@@ -26,6 +26,7 @@ from kube_assistant.ingestion.snapshot import (
     VersionMismatch,
     build_snapshot,
     load_knowledge_base_source,
+    load_manifest,
     render_manifest,
 )
 from kube_assistant.schemas.release import KubernetesRelease, load_kubernetes_release
@@ -312,3 +313,10 @@ def test_the_committed_manifest_documents_the_project_release() -> None:
 def test_the_commit_date_must_be_an_iso_utc_timestamp(bad_date: str) -> None:
     with pytest.raises(ValueError):
         build_snapshot(_source(PAGE), RELEASE, _fetcher({**_repo(), PAGE: "x"}), bad_date)
+
+
+def test_a_rendered_manifest_loads_back_unchanged(tmp_path) -> None:
+    manifest = _build({**_repo(), PAGE: "# Title\n\nPlain text.\n"}).manifest
+    path = tmp_path / "manifest.yaml"
+    path.write_text(render_manifest(manifest), encoding="utf-8")
+    assert load_manifest(path) == manifest

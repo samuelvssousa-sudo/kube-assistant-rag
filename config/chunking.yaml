@@ -18,7 +18,7 @@ min_chars: 200
 # next one if it is at most this long. Code blocks are never repeated.
 overlap_chars: 200
 
-# D12 (b), the default: a code block longer than max_chars stays whole, and `chunk` reports how
+# D12 (b), the default: a code block longer than max_chars stays whole, and `build` reports how
 # many chunks are over the limit (their end doesn't reach the embedding; BM25 still sees it).
 # true = D12 (a), the experiment: command outputs are cut by lines, manifests stay whole. See
 # config/experiments/chunking-split-long-code.yaml. Step 5 decides by Recall@5 on dev.

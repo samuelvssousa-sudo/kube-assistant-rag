@@ -9,8 +9,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from kube_assistant.yaml_files import load_yaml_model
 
 
 class KubernetesRelease(BaseModel):
@@ -42,5 +43,4 @@ class KubernetesRelease(BaseModel):
 
 def load_kubernetes_release(path: Path) -> KubernetesRelease:
     """Load and validate the release file."""
-    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return KubernetesRelease.model_validate(raw)
+    return load_yaml_model(path, KubernetesRelease)

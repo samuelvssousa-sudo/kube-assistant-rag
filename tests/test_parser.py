@@ -11,8 +11,8 @@ import yaml
 
 from kube_assistant.ingestion.parser import (
     PAGE_SHORTCODES,
-    ParseError,
     ParsedPage,
+    ParseError,
     feature_states_for,
     parse_page,
     slugify,

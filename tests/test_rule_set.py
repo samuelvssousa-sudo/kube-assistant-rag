@@ -7,10 +7,10 @@ from typing import Any
 
 import pytest
 import yaml
-from pydantic import ValidationError
 
 from kube_assistant.rules.rule_set import RuleSet, WrapperKind, load_rules
 from kube_assistant.schemas.risk import RiskLevel
+from kube_assistant.yaml_files import InvalidFileError
 
 CATALOG_FILE = "cluster-scoped-resources.yaml"
 
@@ -87,8 +87,39 @@ def test_invalid_rules_are_rejected(
     raw_rules: dict[str, Any], rules_path: Path, tmp_path: Path, description: str, mutate
 ) -> None:
     path = _variant(raw_rules, tmp_path, mutate, rules_path)
-    with pytest.raises(ValidationError):
+    # A rejected file is an InvalidFileError naming it: rules.yaml, or the generated file it names.
+    with pytest.raises(InvalidFileError) as error:
         load_rules(path)
+    assert error.value.path.name in {"rules.yaml", "nope.yaml"}
+
+
+def test_broken_yaml_in_rules_names_the_file(rules_path: Path, tmp_path: Path) -> None:
+    path = tmp_path / "rules.yaml"
+    path.write_text("verbs: [unclosed\n", encoding="utf-8")
+    with pytest.raises(InvalidFileError) as error:
+        load_rules(path)
+    assert error.value.path == path and error.value.reason.startswith("not valid YAML")
+
+
+def test_a_broken_generated_catalog_names_the_catalog(
+    raw_rules: dict[str, Any], rules_path: Path, tmp_path: Path
+) -> None:
+    # The file at fault is the catalog that rules.yaml names, not rules.yaml: say which.
+    path = _variant(raw_rules, tmp_path, lambda d: None, rules_path)
+    (tmp_path / CATALOG_FILE).write_text("resources: [unclosed\n", encoding="utf-8")
+    with pytest.raises(InvalidFileError) as error:
+        load_rules(path)
+    assert error.value.path == tmp_path / CATALOG_FILE and error.value.reason.startswith("not valid YAML")
+
+
+def test_a_missing_generated_catalog_names_the_catalog(
+    raw_rules: dict[str, Any], rules_path: Path, tmp_path: Path
+) -> None:
+    path = _variant(raw_rules, tmp_path, lambda d: None, rules_path)
+    (tmp_path / CATALOG_FILE).unlink()
+    with pytest.raises(InvalidFileError) as error:
+        load_rules(path)
+    assert error.value.path == tmp_path / CATALOG_FILE and error.value.reason.startswith("cannot be read")
 
 
 def test_rules_load_from_any_working_directory(

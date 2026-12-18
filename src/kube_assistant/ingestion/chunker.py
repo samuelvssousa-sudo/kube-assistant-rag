@@ -6,7 +6,7 @@ Rules, in order:
    sections, and lists every section it covers in ``section_anchors``.
 2. **Empty sections** (a title only) make no chunk: their title is in the context header of
    their children.
-3. **Small sections** (text under ``min_chars``) are merged with a neighbour of the same topic:
+3. **Small sections** (body under ``min_chars``, see ``is_small``) are merged with a neighbour of the same topic:
    a section followed by its first child merges forward with it; a leaf merges forward with its
    next sibling, or, when it is the last one, backward with its previous sibling. A merge never
    crosses a page, never crosses another heading (only adjacent sections merge, so an empty or
@@ -36,11 +36,11 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from kube_assistant.ingestion.parser import OVERVIEW_ANCHOR, ParsedPage, Section, feature_states_for
 from kube_assistant.schemas.chunk import Chunk, FeatureState
+from kube_assistant.yaml_files import load_yaml_model
 
 HEADER_SEPARATOR = " › "
 PARAGRAPH_BREAK = "\n\n"
@@ -75,7 +75,7 @@ class ChunkingSettings(BaseModel):
 
 
 def load_chunking_settings(path: Path) -> ChunkingSettings:
-    return ChunkingSettings.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    return load_yaml_model(path, ChunkingSettings)
 
 
 # --- entry points ------------------------------------------------------------------------------
@@ -90,9 +90,43 @@ def chunk_page(page: ParsedPage, settings: ChunkingSettings) -> list[Chunk]:
     return [chunk for group in groups for chunk in _group_chunks(page, group, settings)]
 
 
+def chunk_body(text: str) -> str:
+    """A chunk's text without its context header: what the chunk says, as opposed to where it is."""
+    return text.partition(PARAGRAPH_BREAK)[2]
+
+
+def is_small(text: str, settings: ChunkingSettings) -> bool:
+    """Is this chunk text (header included) small? Its body is under min_chars.
+
+    The one measure of "small": the merge rules use it on the text a group would have, and the
+    report uses it on the chunks written (``undersize_chunks``). The header is left out: a long
+    path of titles doesn't make two lines of text worth a retrieval slot.
+    """
+    return len(chunk_body(text)) < settings.min_chars
+
+
+def undersize_chunks(chunks: Iterable[Chunk], settings: ChunkingSettings) -> list[str]:
+    """IDs of the chunks that are still small after the merge rules (no merge was allowed)."""
+    return [chunk.chunk_id for chunk in chunks if is_small(chunk.text, settings)]
+
+
 def oversize_chunks(chunks: Iterable[Chunk], settings: ChunkingSettings) -> list[str]:
     """IDs of the chunks over ``max_chars``: their end may not reach the embedding model (D12)."""
     return [chunk.chunk_id for chunk in chunks if len(chunk.text) > settings.max_chars]
+
+
+def is_code_kept_whole(text: str, settings: ChunkingSettings) -> bool:
+    """Is this chunk one unit the chunker never cuts, holding code? The D12 (b) exception.
+
+    A unit is a paragraph, or a code block with what is glued to it (its introduction, a command
+    block right before its output). A part over max_chars can only be such a unit alone.
+    """
+    header, _, body = text.partition(PARAGRAPH_BREAK)
+    budget = settings.max_chars - len(header) - len(PARAGRAPH_BREAK)
+    units = _units(body, budget)
+    if settings.split_long_code_blocks:
+        units = [piece for unit in units for piece in _split_code_unit(unit, budget)]
+    return len(units) == 1 and _has_fence(units[0])
 
 
 def render_chunks(chunks: Iterable[Chunk]) -> str:
@@ -113,7 +147,7 @@ def _merge_small_sections(page: ParsedPage, settings: ChunkingSettings) -> list[
     while merged:
         merged = False
         for position, group in enumerate(groups):
-            if _body_size(page, group) >= settings.min_chars:
+            if not is_small(_group_text(page, group), settings):
                 continue
             target = _merge_target(page, groups, position, settings)
             if target is not None:
@@ -158,10 +192,6 @@ def _is_sibling(page: ParsedPage, one: int, other: int) -> bool:
     if OVERVIEW_ANCHOR in (sections[one].anchor, sections[other].anchor):
         return False
     return sections[one].ancestors == sections[other].ancestors
-
-
-def _body_size(page: ParsedPage, group: Group) -> int:
-    return len(PARAGRAPH_BREAK.join(page.sections[index].text for index in group))
 
 
 def _fits(page: ParsedPage, group: Group, settings: ChunkingSettings) -> bool:
@@ -280,6 +310,8 @@ def _pack(header: str, units: list[str], budget: int, settings: ChunkingSettings
 
 
 def _ends_tiny(parts: list[_Part], settings: ChunkingSettings) -> bool:
+    # Not ``is_small``: the question is whether the last part brings enough *new* text, so the
+    # paragraph repeated from the previous part (overlap) doesn't count.
     return len(parts) > 1 and len(parts[-1].new_content) < settings.min_chars
 
 
