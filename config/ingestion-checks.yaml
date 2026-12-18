@@ -1,0 +1,25 @@
+# What `python -m kube_assistant.ingestion build` checks before it writes the knowledge base
+# (step 4.4), beyond the checks it always runs. The full list, with a name and a description each,
+# is BUILD_CHECKS in src/kube_assistant/ingestion/validation.py, and data/ingestion_report.md lists
+# it from there. A failed check stops the build and writes nothing.
+version: 1
+
+# Labels (`page#section`) written as examples in these documents must point to a section that
+# exists, and chunk IDs (`page:section:n`) to a chunk that exists: the label check of
+# docs/03-evaluation.md §3, first used here.
+# Step 6: when the golden set exists, add `evals/datasets/*.yaml` here. Not before: a pattern that
+# matches no file is skipped silently.
+label_documents:
+  - docs/*.md
+
+# UC5 (docs/01-escopo.md): the version-mismatch answer needs the gate history on every chunk about
+# pod-level resources, and the task page's minimum version.
+feature_states:
+  - page: assign-pod-level-resources       # every chunk of the page (D8: declared in its overview)
+    gate: PodLevelResources
+  - page: manage-resources-containers
+    section: pod-level-resource-specification
+    gate: PodLevelResources
+min_versions:
+  - page: assign-pod-level-resources
+    version: "1.34"

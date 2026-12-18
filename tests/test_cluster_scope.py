@@ -126,3 +126,18 @@ def test_short_name_no_survives_yaml(catalog_path: Path) -> None:
     raw = yaml.safe_load(catalog_path.read_text(encoding="utf-8"))
     nodes = next(r for r in raw["resources"] if r["name"] == "nodes")
     assert nodes["short_names"] == ["no"]
+
+
+@pytest.mark.parametrize(
+    "text, reason",
+    [("resources: [unclosed\n", "not valid YAML"), ("resources: []\n", "does not match its schema")],
+    ids=["yaml", "schema"],
+)
+def test_a_broken_catalog_names_the_file(tmp_path: Path, text: str, reason: str) -> None:
+    from kube_assistant.yaml_files import InvalidFileError
+
+    path = tmp_path / "cluster-scoped-resources.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(InvalidFileError) as error:
+        load_catalog(path)
+    assert error.value.path == path and error.value.reason.startswith(reason)

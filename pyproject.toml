@@ -17,11 +17,27 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8",       # pytest.Metafunc, --import-mode=importlib, Python 3.12 support
+    "ruff>=0.6",       # `ruff check` before each commit; the `lint` table below needs 0.2+
 ]
 
 [tool.setuptools.packages.find]
 # src layout: tests import the installed package, never files from the working directory.
 where = ["src"]
+
+[tool.ruff]
+target-version = "py312"
+# The code wraps near 120; a few long lines (messages, regexes) are kept for readability, so the
+# length is not linted (E501 is not in the selected rules).
+line-length = 120
+
+[tool.ruff.lint]
+# Pyflakes (F), the pycodestyle errors (E4, E7, E9) and import order (I, isort). Listed, not
+# extended from ruff's defaults, so a new ruff version doesn't change what is checked.
+# Run before each commit:  ruff check .   (ruff check --fix . sorts the imports)
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["kube_assistant"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

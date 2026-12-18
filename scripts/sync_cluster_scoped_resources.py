@@ -5,9 +5,13 @@ from memory, they come from the discovery documents versioned in kubernetes/kube
 pinned release tag (the data `kubectl api-resources --namespaced=false` prints), so no cluster
 is needed and anyone can reproduce the file.
 
+The tag is the project's single documented release, config/kubernetes-release.yaml. To move to
+another release, edit that file first; `--tag` only confirms it and is refused when it differs.
+
 Usage:
-    python scripts/sync_cluster_scoped_resources.py --tag v1.37.0   # (re)generate
-    python scripts/sync_cluster_scoped_resources.py --check         # CI: file == generator output
+    python scripts/sync_cluster_scoped_resources.py                  # (re)generate at the release tag
+    python scripts/sync_cluster_scoped_resources.py --tag v1.38.0    # the same, tag stated explicitly
+    python scripts/sync_cluster_scoped_resources.py --check          # CI: file == generator output
 
 Exit codes: 0 ok, 1 check failed or the source changed under the same tag.
 """
@@ -34,9 +38,11 @@ from kube_assistant.rules.cluster_scope import (
     render_catalog,
     resources_from_discovery,
 )
+from kube_assistant.schemas.release import load_kubernetes_release
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT = REPO_ROOT / "config" / "cluster-scoped-resources.yaml"
+RELEASE_PATH = REPO_ROOT / "config" / "kubernetes-release.yaml"
 RAW_URL = "https://raw.githubusercontent.com/{repository}/{tag}/{path}"
 TIMEOUT_SECONDS = 30
 
@@ -75,15 +81,16 @@ def source_changed_under_same_tag(old: ClusterScopedCatalog, new: ClusterScopedC
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--tag", help="Kubernetes release tag, e.g. v1.37.0 (default: the current file's tag)")
+    parser.add_argument("--tag", help="must equal the tag in config/kubernetes-release.yaml (the default)")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--check", action="store_true", help="fail if the file differs from a fresh generation")
     args = parser.parse_args(argv)
 
+    tag = load_kubernetes_release(RELEASE_PATH).tag
+    if args.tag is not None and args.tag != tag:
+        parser.error(f"--tag {args.tag} differs from {RELEASE_PATH.name} ({tag}); edit that file first")
+
     current = load_catalog(args.output) if args.output.exists() else None
-    tag = args.tag or (current.source.tag if current else None)
-    if tag is None:
-        parser.error("--tag is required when the output file doesn't exist yet")
 
     fresh = build_catalog(tag)
     if current is not None and source_changed_under_same_tag(current, fresh):

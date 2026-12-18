@@ -1,0 +1,10 @@
+# The ONE Kubernetes version this project documents. Everything versioned refers to this file:
+#   - config/cluster-scoped-resources.yaml (R1 L3 targets) is generated from kubernetes/kubernetes
+#     at `tag` (scripts/sync_cluster_scoped_resources.py takes it from here);
+#   - the documentation snapshot (kubernetes/website) must document `minor`: the fetch fails when
+#     the site's `latest` parameter is another version;
+#   - the docs (scope, architecture, SOURCE.md) link here instead of repeating the number.
+# Changing the version: edit this file, regenerate the catalog, refetch the snapshot, run the tests.
+version: 1
+minor: "1.38"      # what the documentation describes
+tag: v1.38.0       # the release of that minor used for generated data

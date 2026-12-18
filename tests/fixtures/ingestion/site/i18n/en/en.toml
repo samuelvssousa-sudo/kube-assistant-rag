@@ -1,0 +1,23 @@
+[caution]
+other = "Caution:"
+
+[note]
+other = "Note:"
+
+[prerequisites_heading]
+other = "Before you begin"
+
+[version_check_mustbe]
+other = "Your Kubernetes server must be version "
+
+[version_check_mustbeorlater]
+other = "Your Kubernetes server must be at or later than version "
+
+[version_check_tocheck]
+other = "To check the version, enter "
+
+[warning]
+other = "Warning:"
+
+[whatsnext_heading]
+other = "What's next"

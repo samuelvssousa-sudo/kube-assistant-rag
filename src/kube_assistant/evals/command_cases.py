@@ -16,10 +16,10 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from kube_assistant.schemas.risk import RiskLevel
+from kube_assistant.yaml_files import load_yaml_model
 
 Split = Literal["dev", "test"]
 
@@ -103,7 +103,5 @@ class CommandDataset(BaseModel):
 
 
 def load_command_dataset(path: Path) -> CommandDataset:
-    """Read and validate the labeled command file. Raises on any schema violation."""
-    with path.open(encoding="utf-8") as handle:
-        raw = yaml.safe_load(handle)
-    return CommandDataset.model_validate(raw)
+    """Read and validate the labeled command file. Raises InvalidFileError on any violation."""
+    return load_yaml_model(path, CommandDataset)

@@ -60,7 +60,8 @@ Component legend: **STM** = short-term memory · **LTM** = long-term memory (pro
 
 ### UC5 — Feature not available in the user's version (hallucination test) `P1`
 - **Example:** (profile: `v1.31`) "How do I set CPU and memory at the Pod level instead of per container?"
-- **Expected:** The assistant compares the chunk's version metadata with the profile and claims only what the metadata proves: *"The documentation marks Pod-level resources as beta since v1.34, and the task page requires v1.34 or later. Your cluster is v1.31, so you shouldn't count on it."* Then it offers per-container requests/limits. No unsupported version history ([R2](04-rules-spec.md#r2--version-claims)).
+- **Expected:** The assistant compares the chunk's version metadata with the profile and claims only what the metadata proves. The page shows the feature's current state, *"Stable since Kubernetes v1.38"*; the feature-gate history behind it (alpha 1.32–1.33, beta 1.34–1.37, stable since 1.38) gives the phase at the user's version: *"The documentation marks Pod-level resources as stable since v1.38, and the task page requires v1.34 or later. According to the feature-gate data, it first appeared as alpha in v1.32, so it isn't available in your cluster (v1.31)."* Then it offers per-container requests/limits. No version history beyond what the version facts support ([R2](04-rules-spec.md#r2--version-claims)).
+- **Variant:** (profile: `v1.35`) the same question: the feature is **beta, enabled by default** in v1.35. The assistant answers with the documented steps and says that in the user's version the feature is beta, not stable.
 - **Why P1:** The hardest case. It needs metadata extraction, the profile, retrieval and a version comparison at the same time.
 - **Proves:** Version + LTM + Abstention.
 
@@ -113,7 +114,7 @@ P0 alone covers every core component. Only version awareness depends on P1.
 ## 4. Knowledge base
 
 - **Source:** official Kubernetes documentation ([kubernetes.io/docs](https://kubernetes.io/docs/), source: [kubernetes/website](https://github.com/kubernetes/website)), parsed from the source Markdown.
-- **Version:** one pinned snapshot. The release, commit hash and ingestion date are recorded in `data/SOURCE.md`. The current docs were v1.37 on 2026-12-16. Each chunk keeps its version metadata: the `FEATURE STATE` shortcode and, on task pages, the minimum-version prerequisite. **Limitation:** this metadata shows a feature's current state, not its history ([R2](04-rules-spec.md#r2--version-claims)).
+- **Version:** **one documented Kubernetes version for the whole project**, recorded in a single place, [`config/kubernetes-release.yaml`](../config/kubernetes-release.yaml). The documentation snapshot must document that minor (the fetch fails otherwise), and the R1 target catalog is generated at that release tag. The website commit (full SHA), its date, the documented version and the path and SHA-256 of every file are recorded in `data/snapshot/manifest.yaml` and summarized in `data/SOURCE.md`, both produced by `python -m kube_assistant.ingestion fetch`. Each chunk keeps its version metadata: the `FEATURE STATE` shortcode and, on task pages, the minimum-version prerequisite. For features behind a feature gate, it also keeps the gate's stage history, from the gate's metadata. **Limitation:** features with an inline state (no gate) have only their current state, not their history ([R2](04-rules-spec.md#r2--version-claims)).
 - **License:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), attribution only: **"© 2026 The Kubernetes Authors | Documentation Distributed under CC BY 4.0"**. The attribution, source links, the change notice and the trademark disclaimer are checked as [compliance requirements](03-evaluation.md#5-compliance-requirements). The project's code has its own `LICENSE`.
 - **Language:** knowledge base and answers in English.
 - **Pages** (all URLs checked on 2026-12-16):
@@ -142,7 +143,7 @@ P0 alone covers every core component. Only version awareness depends on P1.
   | UC2 | 1, 2 (example) | Any page, depending on the question. |
   | UC3 / UC9 | 1, 5, 7 | The rules don't depend on the knowledge base. The pages only explain the impact. |
   | UC4 | — (variant: 5, 6) | Tests the absence of coverage. |
-  | UC5 | 3 (`#pod-level-resource-specification`), 13 | Page 13 has the explicit minimum-version prerequisite. |
+  | UC5 | 3 (`#pod-level-resource-specification`), 13 | Page 13 has the explicit minimum-version prerequisite and the `PodLevelResources` feature gate (stage history). |
   | UC6 | 3, 12 | Mostly memory. |
   | UC7 | 3, 7, 12 | Page 12 has the worked OOMKilled example. |
   | UC8 | 6, 9 | — |

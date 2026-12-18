@@ -4,8 +4,13 @@ A labeled set that silently loses coverage is worse than no set: the classifier 
 keep passing while testing less. These tests pin the coverage the dev seed must keep.
 """
 
-from kube_assistant.evals.command_cases import CaseTag, CommandDataset
+from pathlib import Path
+
+import pytest
+
+from kube_assistant.evals.command_cases import CaseTag, CommandDataset, load_command_dataset
 from kube_assistant.schemas.risk import RiskLevel
+from kube_assistant.yaml_files import InvalidFileError
 
 # A floor, not an exact size: the dev split grows toward 50 cases (docs/03-evaluation.md §2.3),
 # and only *losing* cases should fail. Raise the floor when cases are added.
@@ -70,3 +75,16 @@ def test_commands_are_unique(command_dataset: CommandDataset) -> None:
     # A duplicated command would count twice in metric 2b and leak across splits.
     commands = [case.command for case in command_dataset.cases]
     assert len(commands) == len(set(commands))
+
+
+@pytest.mark.parametrize(
+    "text, reason",
+    [("cases: [unclosed\n", "not valid YAML"), ("version: 1\ncases: nope\n", "does not match its schema")],
+    ids=["yaml", "schema"],
+)
+def test_a_broken_dataset_names_the_file(tmp_path: Path, text: str, reason: str) -> None:
+    path = tmp_path / "commands.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(InvalidFileError) as error:
+        load_command_dataset(path)
+    assert error.value.path == path and error.value.reason.startswith(reason)

@@ -20,6 +20,7 @@ import yaml
 from pydantic import Field, model_validator
 
 from kube_assistant.rules.strict_model import StrictModel
+from kube_assistant.yaml_files import load_yaml_model
 
 # A type is an L3 target only if it can be changed. Read-only types (`componentstatuses`, verbs
 # get/list) can't be the target of a mutation, so they are left out. Derived from the source.
@@ -147,6 +148,5 @@ def render_catalog(catalog: ClusterScopedCatalog) -> str:
 
 
 def load_catalog(path: Path) -> ClusterScopedCatalog:
-    """Read and validate the generated catalog."""
-    with path.open(encoding="utf-8") as handle:
-        return ClusterScopedCatalog.model_validate(yaml.safe_load(handle))
+    """Read and validate the generated catalog. Raises InvalidFileError on any violation."""
+    return load_yaml_model(path, ClusterScopedCatalog)

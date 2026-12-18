@@ -13,7 +13,6 @@ from functools import cached_property
 from pathlib import Path
 from typing import Literal
 
-import yaml
 from pydantic import Field, ValidationInfo, model_validator
 
 from kube_assistant.rules.cluster_scope import (
@@ -24,6 +23,7 @@ from kube_assistant.rules.cluster_scope import (
 from kube_assistant.rules.kubectl_syntax import KUBECTL, PREFIX_OPTIONS
 from kube_assistant.rules.strict_model import StrictModel
 from kube_assistant.schemas.risk import RiskLevel
+from kube_assistant.yaml_files import load_yaml_model
 
 # Context key through which `load_rules` tells the models where rules.yaml lives, so a generated
 # file named in it is resolved relative to rules.yaml and not to the current directory.
@@ -101,11 +101,9 @@ class TargetSource(StrictModel):
         base_dir = (info.context or {}).get(_BASE_DIR)
         if base_dir is None:
             raise ValueError("targets: load the rules with load_rules() to resolve generated_from")
-        path = Path(base_dir) / str(data.get("generated_from", ""))
-        try:
-            catalog = load_catalog(path)
-        except OSError as error:
-            raise ValueError(f"targets: can't read generated file {path}: {error}") from error
+        # A missing or broken catalog raises InvalidFileError naming it (not a ValueError, so
+        # pydantic lets it through instead of blaming rules.yaml).
+        catalog = load_catalog(Path(base_dir) / str(data.get("generated_from", "")))
         return {**data, "source": catalog.source, "resources": catalog.resources}
 
 
@@ -270,10 +268,9 @@ def _wrapper_kind(entry: str, *, known_verbs: dict[tuple[str, ...], RiskLevel]) 
 
 
 def load_rules(path: Path) -> RuleSet:
-    """Read and validate ``rules.yaml``. Raises on any schema or invariant violation.
+    """Read and validate ``rules.yaml``. Raises InvalidFileError on any schema or invariant violation.
 
-    Files that rules.yaml names (the generated target catalog) are resolved relative to it.
+    Files that rules.yaml names (the generated target catalog) are resolved relative to it. A
+    broken or missing catalog raises InvalidFileError naming the catalog: it is the file at fault.
     """
-    with path.open(encoding="utf-8") as handle:
-        raw = yaml.safe_load(handle)
-    return RuleSet.model_validate(raw, context={_BASE_DIR: path.parent})
+    return load_yaml_model(path, RuleSet, context={_BASE_DIR: path.parent})
