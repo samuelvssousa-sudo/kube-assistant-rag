@@ -11,6 +11,7 @@ import hashlib
 import subprocess
 from datetime import datetime
 from pathlib import Path
+from typing import TypeVar
 
 from pydantic import Field, ValidationError
 
@@ -29,40 +30,49 @@ class CountedRate(StrictModel):
     of: int
 
 
-class TestRun(StrictModel):
-    """One line of the log."""
-
-    __test__ = False                        # not a test class, whatever pytest thinks of the name
+class MilestoneRun(StrictModel):
+    """What every line of a log of test runs has, whatever the golden set. Each set has its own
+    log and its own results (a subclass): the retrieval's is ``TestRun``."""
 
     milestone: str = Field(pattern=MILESTONE_PATTERN)
     run_at: datetime
     commit: str = Field(pattern=r"^[0-9a-f]{40}$")
     golden_set_sha256: str
+    burned_cases: int                       # cases moved from test to dev so far (rule 4)
+    # Ids only. Reading one of these cases to change the system burns it.
+    failed: tuple[str, ...]
+
+
+Run = TypeVar("Run", bound=MilestoneRun)
+
+
+class TestRun(MilestoneRun):
+    """One line of the retrieval's log."""
+
+    __test__ = False                        # not a test class, whatever pytest thinks of the name
+
     chunks_sha256: str
     settings_sha256: str
-    burned_cases: int                       # cases moved from test to dev so far (rule 4)
     recall_at_5: CountedRate
     page_recall_at_5: float
     mrr_at_10: float
     none_out_of_kb: CountedRate             # metric 7, as far as the retrieval goes
     none_in_kb: CountedRate                 # metric 8, the same
     latency_p95_ms: float
-    # Ids only. Reading one of these questions to change the system burns the case.
-    failed: tuple[str, ...]
     wrong_coverage: tuple[str, ...]
 
 
-def read_test_runs(path: Path) -> list[TestRun]:
+def read_test_runs(path: Path, record: type[Run] = TestRun) -> list[Run]:
     if not path.exists():
         return []
     try:
-        return [TestRun.model_validate_json(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        return [record.model_validate_json(line) for line in path.read_text(encoding="utf-8").splitlines()]
     except ValidationError as error:
         raise InvalidFileError(path, f"not a log of test runs: {error.errors()[0]['msg']}") from error
 
 
-def check_can_run(milestone: str, log: Path) -> None:
-    for run in read_test_runs(log):
+def check_can_run(milestone: str, log: Path, record: type[MilestoneRun] = TestRun) -> None:
+    for run in read_test_runs(log, record):
         if run.milestone == milestone:
             raise MilestoneError(
                 f"the test split already ran for {milestone}, on {run.run_at:%Y-%m-%d} at commit {run.commit[:12]}: "
@@ -70,7 +80,7 @@ def check_can_run(milestone: str, log: Path) -> None:
             )
 
 
-def append_test_run(run: TestRun, log: Path) -> None:
+def append_test_run(run: MilestoneRun, log: Path) -> None:
     with log.open("a", encoding="utf-8", newline="\n") as file:
         file.write(run.model_dump_json() + "\n")
 

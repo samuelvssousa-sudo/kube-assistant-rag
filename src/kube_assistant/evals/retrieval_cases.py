@@ -16,7 +16,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from kube_assistant.evals.splits import CASE_ID_PATTERN, Split, check_id_matches_split, check_unique_ids
+from kube_assistant.evals.splits import (
+    BURNED_FROM_PATTERN,
+    CASE_ID_PATTERN,
+    Split,
+    check_burned_case,
+    check_burned_cases,
+    check_id_matches_split,
+    check_unique_ids,
+)
 from kube_assistant.schemas.chunk import Chunk
 from kube_assistant.yaml_files import load_yaml_model
 
@@ -44,7 +52,7 @@ class RetrievalCase(BaseModel):
     variant: Variant
     question: str = Field(min_length=1)
     relevant: tuple[str, ...]
-    burned_from: str | None = Field(default=None, pattern=r"^test-\d{3}$")
+    burned_from: str | None = Field(default=None, pattern=BURNED_FROM_PATTERN)
 
     @property
     def in_kb(self) -> bool:
@@ -66,8 +74,7 @@ class RetrievalCase(BaseModel):
         # An empty list must be a decision (out of the knowledge base), never a forgotten label.
         if self.in_kb == (self.use_case == OUT_OF_KB_USE_CASE):
             raise ValueError(f"case {self.id!r}: {OUT_OF_KB_USE_CASE} cases, and only they, have no relevant section")
-        if self.burned_from and self.split != "dev":
-            raise ValueError(f"case {self.id!r}: a burned case belongs to dev")
+        check_burned_case(self)
         return self
 
 
@@ -82,9 +89,7 @@ class RetrievalDataset(BaseModel):
     @model_validator(mode="after")
     def _unique_ids(self) -> RetrievalDataset:
         check_unique_ids(case.id for case in self.cases)
-        kept = {case.burned_from for case in self.cases} & {case.id for case in self.cases}
-        if kept:
-            raise ValueError(f"burned cases still in test: {sorted(kept)}")
+        check_burned_cases(self.cases)
         return self
 
     def split(self, name: Split) -> tuple[RetrievalCase, ...]:
