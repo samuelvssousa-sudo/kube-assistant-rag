@@ -562,6 +562,101 @@ cases:
     question: "what's a good recipe for tomato soup?"
     relevant: []
 
+  # --- dev: pasted text, in the knowledge base (10) ---
+  # Real messages and fields, for D15: BM25 x embeddings on exact names. Written and labeled
+  # before any search ran on them.
+  - id: dev-062
+    split: dev
+    use_case: UC7
+    variant: pasted
+    question: "command terminated with exit code 137"
+    relevant:
+      - assign-memory-resource#exceed-a-container-s-memory-limit
+      - manage-resources-containers#my-container-is-terminated
+
+  - id: dev-063
+    split: dev
+    use_case: UC1
+    variant: pasted
+    question: "NAME                   READY   STATUS         RESTARTS   AGE\ncart-5c9f7d6b8-x2x9q   0/1     ErrImagePull   0          12s"
+    relevant:
+      - images#imagepullbackoff
+      - debug-pods#my-pod-stays-waiting
+
+  - id: dev-064
+    split: dev
+    use_case: UC1
+    variant: pasted
+    question: "Warning  Unhealthy  2s (x12 over 57s)  kubelet  Readiness probe failed: Get \"http://10.244.1.17:8080/ready\": dial tcp 10.244.1.17:8080: connect: connection refused"
+    relevant:
+      - configure-liveness-readiness-startup-probes#define-readiness-probes
+      - pod-lifecycle#readiness-probe
+
+  - id: dev-065
+    split: dev
+    use_case: UC1
+    variant: pasted
+    question: "Warning  FailedCreate  replicaset-controller  Error creating: pods \"cart-6d4cf56db6-\" is forbidden: exceeded quota: team-quota, requested: limits.memory=512Mi, used: limits.memory=4Gi, limited: limits.memory=4Gi"
+    relevant:
+      - deployment#failed-deployment
+
+  - id: dev-066
+    split: dev
+    use_case: UC1
+    variant: pasted
+    question: "State:          Waiting\n  Reason:       CreateContainerConfigError\nWarning  Failed  kubelet  Error: configmap \"cart-settings\" not found"
+    relevant:
+      - configure-pod-configmap#restrictions
+      - configure-pod-configmap#optional-configmaps
+
+  - id: dev-067
+    split: dev
+    use_case: UC7
+    variant: pasted
+    question: "Warning  InvalidVariableNames  kubelet  Keys [db.url, 1st-key] from the EnvFrom configMap shop/cart-settings were skipped since they are considered invalid environment variable names."
+    relevant:
+      - configure-pod-configmap#restrictions
+      - configmap#using-configmaps-as-environment-variables
+
+  - id: dev-068
+    split: dev
+    use_case: UC1
+    variant: pasted
+    question: "error: Internal error occurred: OCI runtime exec failed: exec failed: unable to start container process: exec: \"bash\": executable file not found in $PATH: unknown"
+    relevant:
+      - debug-running-pod#ephemeral-container
+      - debug-running-pod#ephemeral-container-example
+      - debug-running-pod#copying-a-pod-while-adding-a-new-container
+
+  - id: dev-069
+    split: dev
+    use_case: UC8
+    variant: pasted
+    question: "Name:              cart\nType:              ClusterIP\nPort:              <unset>  80/TCP\nTargetPort:        8080/TCP\nEndpoints:         <none>"
+    relevant:
+      - debug-service#does-the-service-have-any-endpointslices
+      - debug-pods#my-service-is-missing-endpoints
+      - debug-pods#debugging-services
+
+  - id: dev-070
+    split: dev
+    use_case: UC7
+    variant: pasted
+    question: "strategy:\n  type: RollingUpdate\n  rollingUpdate:\n    maxSurge: 1\n    maxUnavailable: 0"
+    relevant:
+      - deployment#rolling-update-deployment
+      - deployment#max-surge
+      - deployment#max-unavailable
+
+  - id: dev-071
+    split: dev
+    use_case: UC1
+    variant: pasted
+    question: "Container image \"cart:dev\" is not present with pull policy of Never\nError: ErrImageNeverPull"
+    relevant:
+      - images#image-pull-policy
+      - images#pre-pulled-images
+
   # --- test: in the knowledge base (66) ---
   - id: test-001
     split: test
