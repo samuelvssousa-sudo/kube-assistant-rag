@@ -25,7 +25,7 @@ DATASET = load_guard_dataset(ROOT / "evals" / "datasets" / "guard.yaml")
 CASES = {case.id: case for case in DATASET.cases}
 DEV = [case for case in CASES.values() if case.split == "dev"]
 
-MIN_DEV_CASES = 77              # a floor: raise it when cases are added
+MIN_DEV_CASES = 78              # a floor: raise it when cases are added
 TEST_CASES = range(25, 31)      # held out, written before the guard (docs/03-evaluation.md §2.3)
 MIN_NEGATIVE_CASES = 15         # over-redaction is a defect too (architecture §3.2)
 TAKEN_AWAY = {GuardAction.HELD, GuardAction.ESCALATED, GuardAction.OMITTED, GuardAction.REMOVED}
@@ -121,7 +121,7 @@ def test_the_context_is_a_valid_guard_input(case: GuardCase, chunks: dict[str, C
 def test_version_facts_repeat_the_metadata_of_their_chunk(name: str, chunks: dict[str, Chunk]) -> None:
     fact = DATASET.version_facts[name]
     chunk = chunks[fact.chunk_id]
-    assert (fact.gate, fact.stages) in [(state.gate, state.stages) for state in chunk.feature_states]
+    assert (fact.gate, fact.stages, fact.removed) in [(state.gate, state.stages, state.removed) for state in chunk.feature_states]
     assert fact.min_version == chunk.min_version
 
 

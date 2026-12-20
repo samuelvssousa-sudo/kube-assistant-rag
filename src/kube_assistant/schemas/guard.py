@@ -100,6 +100,7 @@ class NoticeKind(StrEnum):
     CHANGES_WORKLOADS = "changes_workloads"  # L1 in the answer text, where there is no badge
     VERSION_OLDER = "version_older"         # R2: the cluster is older than the feature
     VERSION_PHASE = "version_phase"         # R2: another stage at the cluster version
+    VERSION_NEWER = "version_newer"         # R2: after the history, or past the documented release (D22, D23)
     UNKNOWN_INCIDENT = "unknown_incident"   # a made-up incident that no sentence identifies
 
 

@@ -35,8 +35,8 @@ OUTPUT: dict[str, Any] = {
 }
 STAGE = {"stage": "stable", "from_version": "1.27"}
 FACT: dict[str, Any] = {
-    "chunk_id": "a:b:0", "gate": None, "stages": [STAGE], "min_version": None,
-    "cluster": "1.31", "phase_at_cluster": STAGE, "relation": "ok",
+    "chunk_id": "a:b:0", "gate": None, "stages": [STAGE], "removed": False, "min_version": None,
+    "cluster": "1.31", "docs_version": "1.38", "phase_at_cluster": STAGE, "relation": "ok",
 }
 CONTEXT: dict[str, Any] = {
     "grounding": "enforced", "chunks": [], "coverage_code": "some", "version_facts": [],
@@ -111,9 +111,11 @@ def test_a_pending_action_is_never_silent() -> None:
 
 @pytest.mark.parametrize("change, reason", [
     ({"stages": []}, "needs a feature state"),
-    ({"cluster": None}, "relation is unknown"),
+    ({"stages": [], "min_version": "1.30"}, "has a phase exactly when"),
+    ({"cluster": None}, "without a cluster version"),
     ({"phase_at_cluster": {"stage": "beta", "from_version": "1.24"}}, "must be one of the stages"),
-], ids=["empty", "relation", "phase"])
+    ({"phase_at_cluster": "removed", "relation": "newer"}, "only a removed gate"),
+], ids=["empty", "phase-without-state", "no-cluster", "phase", "removed"])
 def test_an_inconsistent_version_fact_is_refused(change: dict, reason: str) -> None:
     VersionFact.model_validate(FACT)
     with pytest.raises(ValidationError, match=reason):
