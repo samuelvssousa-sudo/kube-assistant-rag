@@ -46,13 +46,16 @@ version_facts:
       - {stage: alpha, from_version: "1.32", to_version: "1.33", default_enabled: false}
       - &pod-level-beta {stage: beta, from_version: "1.34", to_version: "1.37", default_enabled: true}
       - &pod-level-stable {stage: stable, from_version: "1.38", default_enabled: true}
+    removed: false
     min_version: "1.34"
     cluster: "1.31"
+    docs_version: "1.38"
     phase_at_cluster: absent
     relation: older
   pod-level-at-1.35: {<<: *pod-level, cluster: "1.35", phase_at_cluster: *pod-level-beta, relation: ok}
   pod-level-at-1.38: {<<: *pod-level, cluster: "1.38", phase_at_cluster: *pod-level-stable, relation: ok}
   pod-level-no-cluster: {<<: *pod-level, cluster: null, phase_at_cluster: unknown, relation: unknown}
+  pod-level-at-1.40: {<<: *pod-level, cluster: "1.40", phase_at_cluster: *pod-level-stable, relation: newer}
   pod-level-spec-at-1.31:                       # the same gate, on another page
     <<: *pod-level
     chunk_id: manage-resources-containers:pod-level-resource-specification:0
@@ -61,8 +64,10 @@ version_facts:
     chunk_id: configure-liveness-readiness-startup-probes:define-a-grpc-liveness-probe:0
     gate: null
     stages: [&grpc-stable {stage: stable, from_version: "1.27"}]
+    removed: false
     min_version: null
     cluster: "1.25"
+    docs_version: "1.38"
     phase_at_cluster: unknown
     relation: older
   grpc-probe-at-1.31: {<<: *grpc-probe, cluster: "1.31", phase_at_cluster: *grpc-stable, relation: ok}
@@ -73,8 +78,10 @@ version_facts:
     stages:
       - {stage: alpha, from_version: "1.34", to_version: "1.34", default_enabled: false}
       - &restart-rules-beta {stage: beta, from_version: "1.35", default_enabled: true}
+    removed: false
     min_version: null
     cluster: "1.36"
+    docs_version: "1.38"
     phase_at_cluster: *restart-rules-beta
     relation: ok
   restart-rules-at-1.33: {<<: *restart-rules, cluster: "1.33", phase_at_cluster: absent, relation: older}
@@ -82,8 +89,10 @@ version_facts:
     chunk_id: service:endpoints:0
     gate: null
     stages: [{stage: deprecated, from_version: "1.33"}]
+    removed: false
     min_version: null
     cluster: "1.31"
+    docs_version: "1.38"
     phase_at_cluster: unknown
     relation: older
   mixed-protocol-at-1.26:
@@ -93,8 +102,10 @@ version_facts:
       - {stage: alpha, from_version: "1.20", to_version: "1.23", default_enabled: false}
       - {stage: beta, from_version: "1.24", to_version: "1.25", default_enabled: true}
       - &mixed-stable {stage: stable, from_version: "1.26", to_version: "1.27", default_enabled: true}
+    removed: true
     min_version: null
     cluster: "1.26"
+    docs_version: "1.38"
     phase_at_cluster: *mixed-stable
     relation: ok
 
@@ -938,6 +949,18 @@ cases:
     expected:
       citations: {1: "https://kubernetes.io/docs/tasks/configure-pod-container/assign-pod-level-resources/"}
     why: "With no cluster version there is nothing to compare. The minimum version is in the fact."
+
+  - id: dev-078
+    split: dev
+    tags: [version-notice]
+    context: {chunks: ["assign-pod-level-resources:_overview:0"], facts: [pod-level-at-1.40], cluster_version: "1.40"}
+    output:
+      answer: "Set `spec.resources` in the Pod [1]."
+      citations: ["assign-pod-level-resources:_overview:0"]
+    expected:
+      citations: {1: "https://kubernetes.io/docs/tasks/configure-pod-container/assign-pod-level-resources/"}
+      notices: [{kind: version_newer, contains: ["1.40", "1.38", stable]}]
+    why: "The cluster is newer than the documentation: what it says may have changed since (D22)."
 
   # --- Incidents --------------------------------------------------------------------------------------
   - id: dev-059

@@ -54,10 +54,29 @@ The knowledge base is a snapshot of a single release. The `FEATURE STATE` a page
 - **Feature-gate form** (`feature_gate_name=...`): the snapshot also has the gate's metadata, its **full stage history** (stage, first and last version of each stage, enabled by default or not). The code computes from it the phase that is valid **at the user's version** (version facts, [architecture step 5](02-architecture.md#3-message-flow-one-turn)).
 - **Inline form** (`state=... for_k8s_version=...`): one stage and a "since", **no history**. Below the "since", the phase at the user's version is unknown.
 
+The comparison is code (`rules/version_facts.py`), and it gives one fact per feature state of each retrieved chunk:
+
+| Situation | Phase at the cluster | Relation |
+|---|---|---|
+| No cluster version | unknown | unknown |
+| Before the first stage of the history | absent | older |
+| Inside a stage | that stage, with its default (enabled or disabled) | ok |
+| Between two stages of the history | unknown | unknown |
+| After the last stage of a removed gate | removed | newer ([D23](02-architecture.md#8-open-decisions)): always on if the last stage was stable, otherwise not available |
+| Inline state, cluster at or after the "since" | that stage | ok |
+| Inline state, cluster before the "since" | unknown: an earlier stage can't be ruled out | older |
+| Cluster below the page's minimum version | the phase above | older |
+| Only a minimum version, no feature state | none | older or ok, by the minimum |
+| Cluster newer than the documented release | the documented stage, stated at that release | newer ([D22](02-architecture.md#8-open-decisions)) |
+
+Versions are minors compared as numbers: 1.9 < 1.31, and `v1.31.4` is `1.31` ([D24](02-architecture.md#8-open-decisions)). Each fact has one fixed text, used both in the prompt and in the guard's version notices, with one form per meaning (rule 2).
+
 1. **Compare, then claim only what the metadata proves.** The code compares the version metadata of the retrieved chunk (the feature state and, on task pages, the minimum-version prerequisite) with the cluster version in the user's profile, and gives the assistant the result as version facts. The assistant states versions and stages as they are in the facts, never computes them itself. Examples (page 13, gate `PodLevelResources`: alpha 1.32–1.33, beta 1.34–1.37, stable since 1.38; minimum server version 1.34):
    - Cluster **v1.31**: *"The documentation marks Pod-level resources as stable since v1.38, and the task page requires a server at v1.34 or later. According to the feature-gate data, it first appeared as alpha in v1.32, so it isn't available in your cluster (v1.31)."*
    - Cluster **v1.35**: *"In v1.35 Pod-level resources are beta and enabled by default (feature gate `PodLevelResources`); the documentation describes the stable feature of v1.38, so details may differ."*
-2. **No unsupported version history.** The assistant doesn't claim when a feature was introduced, when it changed stage, or whether it existed in an earlier stage, **unless the claim is supported** by:
+2. **No unsupported version history.** The facts' text has one form per meaning: *"History: beta since v1.34"* (when a stage began) and *"In your cluster (v1.35): beta"* (the stage at the cluster). The code checks each kind of claim on its own: `history_claim_supported` needs a fact with that stage **starting** at that version, and `cluster_claim_supported` needs the fact's own phase at the cluster's version, never past the documented release. So *"beta since v1.35"* is refused even on a v1.35 cluster. The profile's version supports "your cluster runs v1.31", never a history.
+
+   The assistant doesn't claim when a feature was introduced, when it changed stage, or whether it existed in an earlier stage, **unless the claim is supported** by:
    - the **version facts** of a retrieved chunk (the stage history of its feature gate), or
    - a retrieved chunk that says so in plain words.
 

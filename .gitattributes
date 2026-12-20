@@ -1,3 +1,6 @@
+# Every text file is stored and checked out with LF, whatever the machine's git settings.
+* text=auto eol=lf
+
 # Generated files are written with LF and identified by their SHA-256 (the retrieval index refuses
 # chunks with another hash): a checkout must never convert their line endings.
 data/** text eol=lf
