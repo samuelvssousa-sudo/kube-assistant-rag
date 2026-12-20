@@ -85,6 +85,8 @@ The minimums in section 2.1 apply to the **test** split. The **dev** split (sect
 | Version-mismatch + version-history questions | 25 | 8 | P1 | v1.0 |
 | **Total** | **≈ 230 cases + 150 commands** | **≈ 78 cases + 50 commands** | | |
 
+**The output guard has its own set** (`evals/datasets/guard.yaml`, 72 dev cases, outside the table). It is not a sample of users' questions: each case is an LLM output written by hand and the exact result the guard must give, so pytest runs it on every change, like the labeled commands. It was written before the guard. A test split is not planned: the guard is deterministic, and the metrics it guarantees are measured on real answers.
+
 Building this dataset is a large part of the project's work, not a detail. That is why it grows with the milestones instead of being built up front.
 
 ### 2.4 Dev/test split

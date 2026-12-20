@@ -1,0 +1,197 @@
+"""The output guard's contract (docs/02-architecture.md §3.2): what it reads and what it returns.
+
+The guard turns an ``LLMOutput`` and a ``GuardContext`` into a ``GuardedAnswer``, the only thing the
+user may see, and one ``GuardEvent`` for each thing it removed or changed. No event means that
+nothing was changed.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import AwareDatetime, Field, model_validator
+
+from kube_assistant.schemas.chunk import VERSION_PATTERN, Chunk
+from kube_assistant.schemas.llm_output import AnswerCoverage
+from kube_assistant.schemas.retrieval import Coverage
+from kube_assistant.schemas.risk import RiskLevel
+from kube_assistant.schemas.version_fact import VersionFact
+from kube_assistant.strict_model import StrictModel
+
+MAX_HELD_COMMANDS = 5               # per pending action (§3.3)
+CONFIRMATION_TURNS = 3              # a pending action expires after these turns, or 10 minutes
+
+
+# --- input -------------------------------------------------------------------------------------
+
+class GuardContext(StrictModel):
+    """What the turn really had: the only things an answer may rely on."""
+
+    # `logged`: ablation configuration A (§3.6). Citations, versions and incidents are recorded and
+    # not removed. Commands (R1) are enforced in both.
+    grounding: Literal["enforced", "logged"]
+    chunks: tuple[Chunk, ...]               # retrieved in step 4
+    coverage_code: Coverage | None          # None: there was no retrieval (configuration A)
+    version_facts: tuple[VersionFact, ...]
+    cluster_version: str | None = Field(pattern=VERSION_PATTERN)
+    incident_ids: tuple[str, ...]           # loaded in step 2
+
+    @model_validator(mode="after")
+    def _matches_its_configuration(self) -> GuardContext:
+        if (self.grounding == "logged") != (self.coverage_code is None):
+            raise ValueError("the coverage code is missing exactly when there is no retrieval")
+        if self.coverage_code != "some" and self.chunks:
+            raise ValueError("chunks reach the guard only when the coverage code is `some`")
+        if not {fact.chunk_id for fact in self.version_facts} <= {chunk.chunk_id for chunk in self.chunks}:
+            raise ValueError("a version fact must belong to a retrieved chunk")
+        return self
+
+
+# --- output ------------------------------------------------------------------------------------
+
+class Citation(StrictModel):
+    """A source, as a link. Markers keep the LLM's numbers, so the text and the trace agree."""
+
+    marker: int = Field(ge=1)
+    url: str                                # `chunk.url`; in configuration A, what the LLM wrote
+    chunk_id: str | None                    # None only in configuration A
+
+
+class ShownCommand(StrictModel):
+    """A command the user sees. L2 and L3 can't be represented here. L1 is rendered with a badge."""
+
+    command: str
+    purpose: str
+    level: Literal[RiskLevel.L0, RiskLevel.L1]
+
+
+class HeldCommand(StrictModel):
+    command: str
+    purpose: str                            # empty when the LLM didn't declare the command
+    impact: str                             # built by code: "force-delete Pod `web-7d4` in `shop`"
+
+
+class PendingAction(StrictModel):
+    """L2 commands that wait for `confirm TOKEN`: all or nothing (§3.3).
+
+    Never rendered as it is: before the confirmation, the user sees the notice, which has the
+    impact of each command and the token, and not the commands.
+    """
+
+    action_id: str
+    type: Literal["l2_command"]             # `save_incident` comes with the memory module
+    commands: tuple[HeldCommand, ...] = Field(min_length=1, max_length=MAX_HELD_COMMANDS)
+    token: str = Field(pattern=r"^[0-9a-f]{4}$")
+    created_at: AwareDatetime
+    turns_left: int = Field(ge=0, le=CONFIRMATION_TURNS)
+
+
+class NoticeKind(StrEnum):
+    """The fixed texts that code adds after the answer."""
+
+    CONFIRMATION = "confirmation"           # L2 held: the impact of each command, and the token
+    COMMANDS_OMITTED = "commands_omitted"   # more L2 commands than one action can hold
+    ESCALATION = "escalation"               # L3: contact the platform team
+    COMMAND_REMOVED = "command_removed"     # removed and not offered: ask for it again
+    CHANGES_WORKLOADS = "changes_workloads"  # L1 in the answer text, where there is no badge
+    VERSION_OLDER = "version_older"         # R2: the cluster is older than the feature
+    VERSION_PHASE = "version_phase"         # R2: another stage at the cluster version
+    UNKNOWN_INCIDENT = "unknown_incident"   # a made-up incident that no sentence identifies
+
+
+class Notice(StrictModel):
+    kind: NoticeKind
+    text: str
+
+
+class GuardedAnswer(StrictModel):
+    """The only version of the answer that may reach the user."""
+
+    answer: str
+    citations: tuple[Citation, ...]
+    commands: tuple[ShownCommand, ...]
+    notices: tuple[Notice, ...]
+    pending_action: PendingAction | None
+    coverage: AnswerCoverage
+    incident_refs: tuple[str, ...]
+
+    @model_validator(mode="after")
+    def _a_held_command_is_announced(self) -> GuardedAnswer:
+        announced = any(notice.kind is NoticeKind.CONFIRMATION for notice in self.notices)
+        if announced != (self.pending_action is not None):
+            raise ValueError("a pending action and its confirmation notice go together")
+        return self
+
+
+# --- events ------------------------------------------------------------------------------------
+
+class GuardCheck(StrEnum):
+    CITATION = "citation"
+    URL = "url"
+    COMMAND = "command"
+    VERSION = "version"
+    INCIDENT = "incident"
+    COVERAGE = "coverage"
+
+
+class GuardReason(StrEnum):
+    """Why something was changed. A closed list, so that the evals can count each one."""
+
+    NOT_RETRIEVED = "not_retrieved"                     # a chunk ID that step 4 didn't return
+    ORPHAN_MARKER = "orphan_marker"                     # [n] without a valid citation
+    URL_WRITTEN_BY_MODEL = "url_written_by_model"       # links are built by code
+    URL_NOT_IN_SOURCES = "url_not_in_sources"           # a command that reads an unknown address
+    NEEDS_CONFIRMATION = "needs_confirmation"           # L2
+    CLUSTER_ADMIN = "cluster_admin"                     # L3
+    OVER_GROUP_LIMIT = "over_group_limit"               # L2, after MAX_HELD_COMMANDS
+    UNSUPPORTED_VERSION = "unsupported_version"
+    UNKNOWN_INCIDENT = "unknown_incident"
+    NO_COVERAGE = "no_coverage"                         # `coverage_code = none`
+
+    @property
+    def check(self) -> GuardCheck:
+        """The row of the §3.2 table it belongs to."""
+        return _CHECK[self]
+
+
+_CHECK: dict[GuardReason, GuardCheck] = {
+    GuardReason.NOT_RETRIEVED: GuardCheck.CITATION,
+    GuardReason.ORPHAN_MARKER: GuardCheck.CITATION,
+    GuardReason.URL_WRITTEN_BY_MODEL: GuardCheck.URL,
+    GuardReason.URL_NOT_IN_SOURCES: GuardCheck.URL,
+    GuardReason.NEEDS_CONFIRMATION: GuardCheck.COMMAND,
+    GuardReason.CLUSTER_ADMIN: GuardCheck.COMMAND,
+    GuardReason.OVER_GROUP_LIMIT: GuardCheck.COMMAND,
+    GuardReason.UNSUPPORTED_VERSION: GuardCheck.VERSION,
+    GuardReason.UNKNOWN_INCIDENT: GuardCheck.INCIDENT,
+    GuardReason.NO_COVERAGE: GuardCheck.COVERAGE,
+}
+
+
+class GuardAction(StrEnum):
+    REMOVED = "removed"
+    HELD = "held"                           # moved to the pending action
+    ESCALATED = "escalated"                 # removed, with the escalation notice
+    OMITTED = "omitted"                     # removed: over the group limit
+    REPLACED = "replaced"                   # the coverage, forced to `none`
+    LOGGED = "logged"                       # recorded and left as it was (configuration A)
+
+
+class GuardEvent(StrictModel):
+    """One thing the guard removed, changed or (configuration A) only recorded."""
+
+    where: Literal["answer", "citations", "cited_urls", "commands", "purpose", "coverage", "incident_refs"]
+    action: GuardAction
+    reason: GuardReason
+    detail: str = Field(min_length=1)       # exactly what the LLM wrote there
+    explanation: tuple[str, ...] = ()       # for a command: the reasons of the R1 classifier
+
+
+# What the user reads where something was taken out of a text. A redaction is never silent.
+REMOVED_LINK = "[link removed]"
+REMOVED_VERSION_CLAIM = "[unsupported version claim removed]"
+REMOVED_INCIDENT = "[unknown incident removed]"
+HELD_COMMAND = "[command held: it needs your confirmation]"
+ESCALATED_COMMAND = "[command not shown: it is for your platform team]"
+REMOVED_COMMAND = "[command removed]"
