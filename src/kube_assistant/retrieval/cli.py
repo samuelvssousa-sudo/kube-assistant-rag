@@ -108,11 +108,12 @@ def _search_command(
         print("error: the question is blank", file=sys.stderr)
         return 1
     result = Retriever(index, _local(embedder, settings.embedding), settings).search(question, top_k)
-    thresholds = settings.coverage
+    evidence, thresholds = result.evidence, settings.coverage
     print(
-        f"coverage: {result.coverage_code} (best BM25 {result.best_bm25:.2f}, threshold {thresholds.min_bm25}; "
-        f"{result.best_bm25_share:.0%} of the possible, threshold {thresholds.min_bm25_share:.0%}; "
-        f"best cosine {result.best_dense:.3f}, threshold {thresholds.min_dense})"
+        f"coverage: {result.coverage_code} (identifiers: {', '.join(evidence.identifiers) or '-'}; "
+        f"best BM25 {evidence.best_bm25:.2f}, threshold {thresholds.min_bm25}; "
+        f"{evidence.best_bm25_share:.0%} of the possible, threshold {thresholds.min_bm25_share:.0%}; "
+        f"best cosine {evidence.best_dense:.3f}, threshold {thresholds.min_dense})"
     )
     for hit in result.chunks:
         print(
@@ -147,7 +148,7 @@ def _eval_command(root: Path, settings: RetrievalSettings, embedder: EmbedderFac
     print(f"Page Recall@5: {ranking.page_recall:.1%}")
     print(f"MRR@10:        {ranking.mrr:.3f}")
     print(f"none, out KB:  {signal.none_recall:.1%} ({signal.true_none}/{signal.out_of_kb})")
-    print(f"none, in KB:   {signal.false_none_rate:.1%} ({signal.false_none}/{signal.in_kb})   limit 10% (metric 8)")
+    print(f"none, in KB:   {signal.false_none_rate:.1%} ({signal.false_none}/{signal.in_kb})   limit 10% for the whole system (metric 8)")
     print(f"latency p95:   {percentile_95(latencies):.0f} ms")
     for outcome in outcomes:
         if outcome.case.in_kb and not outcome.is_hit:

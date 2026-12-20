@@ -11,10 +11,11 @@ import numpy as np
 from kube_assistant.retrieval.bm25 import Bm25
 from kube_assistant.retrieval.embedder import Embedder
 from kube_assistant.retrieval.fusion import order, ranks, reciprocal_rank_fusion, weighted_sum
+from kube_assistant.retrieval.identifiers import IdentifierIndex
 from kube_assistant.retrieval.index import SearchIndex
 from kube_assistant.retrieval.settings import CoverageSettings, RetrievalSettings
 from kube_assistant.retrieval.tokenizer import tokenize
-from kube_assistant.schemas.retrieval import Coverage, RetrievalResult, RetrievedChunk
+from kube_assistant.schemas.retrieval import Coverage, Evidence, RetrievalResult, RetrievedChunk
 
 
 class Retriever:
@@ -23,6 +24,7 @@ class Retriever:
         self._embedder = embedder
         self._settings = settings
         self._bm25 = Bm25(index.tokens, settings.bm25)
+        self._identifiers = IdentifierIndex(chunk.text for chunk in index.chunks)
         # Equal scores are ordered by chunk_id: the same question always gives the same list.
         ids = np.array([chunk.chunk_id for chunk in index.chunks])
         self._tie_break = np.argsort(np.argsort(ids))
@@ -43,15 +45,19 @@ class Retriever:
         fused = self._fuse(bm25, dense, bm25_ranks, dense_ranks)
 
         best = [position for position in order(fused, self._tie_break)[:top_k] if fused[position] > 0]
-        best_bm25, best_dense = float(bm25.max()), float(dense.max())
+        best_bm25 = float(bm25.max())
         # No words, as in "why?": nothing matched, and nothing to divide by.
         share = best_bm25 / self._bm25.highest_possible(words) if words else 0.0
-        return RetrievalResult(
-            query=query,
-            coverage_code=coverage_code(best_bm25, share, best_dense, self._settings.coverage),
+        evidence = Evidence(
+            identifiers=self._identifiers.found_in(query),
             best_bm25=best_bm25,
             best_bm25_share=share,
-            best_dense=best_dense,
+            best_dense=float(dense.max()),
+        )
+        return RetrievalResult(
+            query=query,
+            coverage_code=coverage_code(evidence, self._settings.coverage),
+            evidence=evidence,
             chunks=tuple(
                 RetrievedChunk(
                     chunk=self._index.chunks[position],
@@ -80,7 +86,16 @@ class Retriever:
         return reciprocal_rank_fusion(rankings[fusion.method], k=fusion.rrf_k, candidates=fusion.candidates)
 
 
-def coverage_code(best_bm25: float, best_bm25_share: float, best_dense: float, settings: CoverageSettings) -> Coverage:
-    """`none` only when neither search found anything good enough (D16)."""
-    lexical = best_bm25 >= settings.min_bm25 or best_bm25_share >= settings.min_bm25_share
-    return "some" if lexical or best_dense >= settings.min_dense else "none"
+def coverage_code(evidence: Evidence, settings: CoverageSettings) -> Coverage:
+    """`none` only when nothing at all points to the base (D16).
+
+    The two mistakes don't cost the same. After a wrong `some`, the LLM can still say that the
+    passages don't answer. After a wrong `none`, it never sees them.
+    """
+    found = (
+        evidence.identifiers
+        or evidence.best_bm25 >= settings.min_bm25
+        or evidence.best_bm25_share >= settings.min_bm25_share
+        or evidence.best_dense >= settings.min_dense
+    )
+    return "some" if found else "none"

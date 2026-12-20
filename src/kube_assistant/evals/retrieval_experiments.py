@@ -19,6 +19,7 @@ from kube_assistant.evals.retrieval_metrics import (
     Outcome,
     coverage_metrics,
     identifier_recall,
+    leave_one_out,
     ranking_metrics,
     rare_identifiers,
     run_cases,
@@ -159,24 +160,31 @@ def _coverage_section(outcomes: Sequence[Outcome], settings: RetrievalSettings) 
     lines = [
         "## Coverage signal (D16)",
         "",
-        "`none` when the best BM25 score and the best cosine are both below their thresholds. A BM25 score of at",
-        f"least {_percent(settings.coverage.min_bm25_share)} of the highest the question could have is also enough, "
-        "for questions of one or two words.",
+        "`none` when the question names no identifier of the base (`OOMKilled`), and the best BM25 score and the",
+        "best cosine are both below their thresholds. A BM25 score of at least "
+        f"{settings.coverage.min_bm25_share:.0%} of the highest the question",
+        "could have is also enough, for questions of one or two words. *Leave-one-out*: each question judged by",
+        "thresholds tuned without it, the estimate for new questions.",
         "",
         "| Thresholds | BM25 | Cosine | Out of KB, `none` | In KB, `none` by mistake | Precision of `none` |",
         "|---|---:|---:|---:|---:|---:|",
     ]
-    for name, values in (("Configured", settings.coverage), ("Best on dev", tune_coverage(outcomes, settings.coverage))):
-        m = coverage_metrics(outcomes, values)
+    best = tune_coverage(outcomes, settings.coverage)
+    for name, bm25, dense, m in (
+        ("Configured", settings.coverage.min_bm25, settings.coverage.min_dense,
+         coverage_metrics(outcomes, settings.coverage)),
+        ("Tuned on dev", best.min_bm25, best.min_dense, coverage_metrics(outcomes, best)),
+        ("Leave-one-out", "-", "-", leave_one_out(outcomes, settings.coverage)),
+    ):
         lines.append(
-            f"| {name} | {values.min_bm25} | {values.min_dense} | {_percent(m.none_recall)} ({m.true_none}/{m.out_of_kb}) "
+            f"| {name} | {bm25} | {dense} | {_percent(m.none_recall)} ({m.true_none}/{m.out_of_kb}) "
             f"| {_percent(m.false_none_rate)} ({m.false_none}/{m.in_kb}) | {_percent(m.none_precision)} |"
         )
     wrong = [outcome for outcome in outcomes if outcome.case.in_kb == (outcome.result.coverage_code == "none")]
     lines += ["", "Questions with the wrong signal, with the configured thresholds:", ""]
     lines += [
         f"- `{o.case.id}` ({'in' if o.case.in_kb else 'out of'} KB, said `{o.result.coverage_code}`; "
-        f"BM25 {o.result.best_bm25:.2f}, {o.result.best_bm25_share:.0%} of the possible, cosine {o.result.best_dense:.3f}): {_one_line(o.case.question)}"
+        f"BM25 {o.result.evidence.best_bm25:.2f}, {o.result.evidence.best_bm25_share:.0%} of the possible, cosine {o.result.evidence.best_dense:.3f}): {_one_line(o.case.question)}"
         for o in wrong
     ] or ["- none"]
     return "\n".join(lines)

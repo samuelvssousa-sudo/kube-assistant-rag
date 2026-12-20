@@ -63,7 +63,7 @@ def test_top_k_comes_from_the_settings_unless_given() -> None:
     ("question", "coverage"),
     [
         ("OOMKilled", "some"),              # both searches
-        ("targetPort", "some"),             # only BM25, by its share: one word can't reach min_bm25
+        ("registry refused", "some"),       # only BM25, by its share: two words can't reach min_bm25
         ("ram", "some"),                    # only the embeddings are
     ],
 )
@@ -74,19 +74,33 @@ def test_one_good_search_is_enough_for_coverage(question: str, coverage: str) ->
 def test_coverage_is_none_when_both_searches_are_below_their_thresholds() -> None:
     # Half memory, half image: cosine 0.71 with each, under 0.9; and no word in the index.
     result = _retriever().search("ram download")
+    assert result.evidence.identifiers == ()
     assert result.coverage_code == "none"
-    assert result.best_bm25 == 0 and result.best_dense == pytest.approx(0.707, abs=1e-3)
+    assert result.evidence.best_bm25 == 0 and result.evidence.best_dense == pytest.approx(0.707, abs=1e-3)
+
+
+@pytest.mark.parametrize("name", ["targetPort", "targetport"])
+def test_an_identifier_of_the_base_is_enough_for_coverage(name: str) -> None:
+    question = f"ram download {name} " + "unknown " * 20            # every score is below its threshold
+    result = _retriever().search(question)
+    assert result.evidence.identifiers == ("targetPort",)
+    assert result.coverage_code == "some"
+
+
+def test_an_identifier_the_base_does_not_have_is_no_evidence() -> None:
+    result = _retriever().search("ram download VirtualService " + "unknown " * 20)
+    assert (result.evidence.identifiers, result.coverage_code) == ((), "none")
 
 
 def test_a_high_bm25_score_is_enough_even_with_many_unknown_words() -> None:
-    question = "targetPort ram download " + "unknown " * 20      # cosine 0.71 at best
+    question = "refused ram download " + "unknown " * 20      # cosine 0.71 at best
     assert _retriever().search(question).coverage_code == "none"
     assert _retriever(with_changes("coverage", min_bm25=0.5)).search(question).coverage_code == "some"
 
 
 def test_a_question_of_stopwords_only_has_no_lexical_match() -> None:
     result = _retriever().search("why is it?")
-    assert (result.best_bm25, result.best_bm25_share) == (0, 0)
+    assert (result.evidence.best_bm25, result.evidence.best_bm25_share) == (0, 0)
 
 
 def test_the_instruction_goes_before_the_question_and_never_before_a_chunk() -> None:

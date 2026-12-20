@@ -25,10 +25,17 @@ class RetrievedChunk(StrictModel):
     dense_rank: int | None
 
 
+class Evidence(StrictModel):
+    """What the coverage is decided on, over the whole base (D16)."""
+
+    identifiers: tuple[str, ...]    # names such as `OOMKilled`, in the question and in the base
+    best_bm25: float
+    best_bm25_share: float          # best_bm25 / the highest score this question could have
+    best_dense: float
+
+
 class RetrievalResult(StrictModel):
     query: str
     coverage_code: Coverage
-    best_bm25: float                # over the whole base: what the coverage was decided on
-    best_bm25_share: float          # best_bm25 / the highest score this question could have
-    best_dense: float
+    evidence: Evidence
     chunks: tuple[RetrievedChunk, ...]

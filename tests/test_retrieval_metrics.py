@@ -7,18 +7,20 @@ from kube_assistant.evals.retrieval_cases import RetrievalCase
 from kube_assistant.evals.retrieval_metrics import (
     Outcome,
     coverage_metrics,
+    leave_one_out,
     ranking_metrics,
     rare_identifiers,
     tune_coverage,
 )
 from kube_assistant.retrieval.settings import CoverageSettings
-from kube_assistant.schemas.retrieval import RetrievalResult, RetrievedChunk
+from kube_assistant.schemas.retrieval import Evidence, RetrievalResult, RetrievedChunk
 
 CURRENT = CoverageSettings(tuned_on="dev", min_bm25=5, min_dense=0.5, min_bm25_share=0.5)
 
 
 def _outcome(
-    number: int, relevant: list[str], found: list[str], *, bm25: float = 9.0, dense: float = 0.9, split: str = "dev"
+    number: int, relevant: list[str], found: list[str], *, bm25: float = 9.0, dense: float = 0.9, split: str = "dev",
+    names: tuple[str, ...] = (),
 ) -> Outcome:
     """``found``: the `page#anchor` of each result, in order."""
     case = RetrievalCase(
@@ -30,7 +32,8 @@ def _outcome(
                        bm25_rank=rank, dense_score=0.5, dense_rank=rank)
         for rank, label in enumerate(found, start=1)
     )
-    result = RetrievalResult(query="Why?", coverage_code="some", best_bm25=bm25, best_bm25_share=0.0, best_dense=dense, chunks=hits)
+    evidence = Evidence(identifiers=names, best_bm25=bm25, best_bm25_share=0.0, best_dense=dense)
+    result = RetrievalResult(query="Why?", coverage_code="some", evidence=evidence, chunks=hits)
     return Outcome(case, result)
 
 
@@ -64,15 +67,38 @@ def test_tuning_separates_what_can_be_separated() -> None:
     best = tune_coverage(inside + outside, CURRENT)
     metrics = coverage_metrics(inside + outside, best)
     assert (metrics.true_none, metrics.false_none) == (4, 0)
-    assert best.min_dense == 0.65               # halfway between 0.5 and 0.8, not on a case
+    assert (best.min_bm25, best.min_dense) == (2.5, 0.51)       # the lowest that catch all 4
 
 
-def test_tuning_never_blocks_more_than_metric_8_allows() -> None:
-    # Catching the 5 outside would block 2 of 10 inside (20%).
-    inside = [_outcome(n, ["pods#oom"], [], bm25=1 if n <= 2 else 9, dense=0.3 if n <= 2 else 0.9) for n in range(1, 11)]
-    outside = [_outcome(n, [], [], bm25=2, dense=0.4) for n in range(11, 16)]
-    best = tune_coverage(inside + outside, CURRENT)
-    assert coverage_metrics(inside + outside, best).false_none <= 1
+def test_tuning_never_blocks_an_in_kb_question_even_to_catch_many() -> None:
+    # Catching the 5 outside would cost one inside.
+    inside = [_outcome(n, ["pods#oom"], [], bm25=1 if n == 1 else 9, dense=0.3 if n == 1 else 0.9) for n in range(1, 41)]
+    outside = [_outcome(n, [], [], bm25=2, dense=0.4) for n in range(41, 46)]
+    metrics = coverage_metrics(inside + outside, tune_coverage(inside + outside, CURRENT))
+    assert (metrics.false_none, metrics.true_none) == (0, 0)
+
+
+def test_thresholds_keep_a_step_of_distance_from_in_kb_questions() -> None:
+    # 9.0 would catch the one outside without blocking the one inside, by a hair.
+    cases = [_outcome(1, ["pods#oom"], [], bm25=9.04, dense=0.6), _outcome(2, [], [], bm25=8.7, dense=0.6)]
+    assert coverage_metrics(cases, tune_coverage(cases, CURRENT)).true_none == 0
+
+
+def test_a_question_with_an_identifier_does_not_limit_the_thresholds() -> None:
+    cases = [
+        _outcome(1, ["pods#oom"], [], bm25=1, dense=0.3, names=("OOMKilled",)),
+        _outcome(2, [], [], bm25=2, dense=0.4),
+    ]
+    metrics = coverage_metrics(cases, tune_coverage(cases, CURRENT))
+    assert (metrics.false_none, metrics.true_none) == (0, 1)
+
+
+def test_leave_one_out_judges_each_question_without_having_seen_it() -> None:
+    # The weakest inside question is safe only while it is one of the questions tuned on.
+    cases = [_outcome(1, ["pods#oom"], [], bm25=3, dense=0.5), _outcome(2, ["pods#oom"], [], bm25=9, dense=0.9),
+             _outcome(3, [], [], bm25=5, dense=0.6)]
+    assert coverage_metrics(cases, tune_coverage(cases, CURRENT)).false_none == 0
+    assert leave_one_out(cases, CURRENT).false_none == 1
 
 
 def test_tuning_refuses_test_cases() -> None:
@@ -82,4 +108,6 @@ def test_tuning_refuses_test_cases() -> None:
 
 def test_rare_identifiers_are_the_compound_names_of_few_chunks() -> None:
     repeated = [make_chunk("x", f"a{n}", "podIP and Service") for n in range(3)]
-    assert rare_identifiers([*CHUNKS, *repeated]) == ["CrashLoopBackOff", "ImagePullBackOff", "targetPort"]
+    assert rare_identifiers([*CHUNKS, *repeated]) == [
+        "CrashLoopBackOff", "ImagePullBackOff", "OOMKilled", "targetPort",
+    ]

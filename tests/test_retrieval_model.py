@@ -20,7 +20,7 @@ def retriever() -> Retriever:
     return Retriever(index, FastEmbedEmbedder(settings.embedding, allow_download=False), settings)
 
 
-@pytest.mark.parametrize("word", ["CrashLoopBackOff", "OOMKilled", "ImagePullBackOff", "targetPort"])
+@pytest.mark.parametrize("word", ["CrashLoopBackOff", "OOMKilled", "ImagePullBackOff", "targetPort", "sidecar"])
 def test_one_exact_word_has_coverage(retriever: Retriever, word: str) -> None:
     assert retriever.search(word).coverage_code == "some"
 

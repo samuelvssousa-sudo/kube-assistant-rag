@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -10,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from kube_assistant.evals.retrieval_cases import RetrievalCase, chunk_labels
+from kube_assistant.retrieval.identifiers import identifiers
 from kube_assistant.retrieval.search import Retriever, coverage_code
 from kube_assistant.retrieval.settings import CoverageSettings
 from kube_assistant.schemas.chunk import Chunk
@@ -17,7 +17,9 @@ from kube_assistant.schemas.retrieval import RetrievalResult
 
 RECALL_AT = 5
 MRR_AT = 10
-MAX_FALSE_NONE = 0.10           # metric 8: at most 10% of the in-KB questions may be blocked
+# Steps in which the thresholds are tried: 61 questions can't support more digits.
+BM25_STEP = 0.5
+COSINE_STEP = 0.01
 
 
 @dataclass(frozen=True)
@@ -93,8 +95,7 @@ def ranking_metrics(outcomes: Iterable[Outcome]) -> RankingMetrics:
 def coverage_metrics(outcomes: Iterable[Outcome], settings: CoverageSettings) -> CoverageMetrics:
     """Recomputed from the best scores, so any thresholds can be tried without searching again."""
     said_none = [
-        (case.in_kb, coverage_code(found.best_bm25, found.best_bm25_share, found.best_dense, settings) == "none")
-        for case, found in ((outcome.case, outcome.result) for outcome in outcomes)
+        (outcome.case.in_kb, coverage_code(outcome.result.evidence, settings) == "none") for outcome in outcomes
     ]
     return CoverageMetrics(
         in_kb=sum(in_kb for in_kb, _ in said_none),
@@ -105,49 +106,71 @@ def coverage_metrics(outcomes: Iterable[Outcome], settings: CoverageSettings) ->
 
 
 def tune_coverage(outcomes: Sequence[Outcome], current: CoverageSettings) -> CoverageSettings:
-    """The thresholds that catch the most out-of-KB questions within the limit of metric 8.
+    """First, no in-KB question blocked; then, as many out-of-KB questions caught as possible.
 
-    Candidates are the midpoints between neighbouring scores, so a threshold never sits exactly on
-    a case. Ties go to fewer blocked in-KB questions, then to the lower thresholds (they abstain
-    less). ``min_bm25_share`` keeps its ``current`` value: dev has no one-word question to tune it on.
+    A wrong `none` is final, a wrong `some` is not (see ``coverage_code``), and metric 8 is measured
+    on the whole system: what the retrieval spends of its 10% is added to what the LLM spends.
+    "No question blocked" must also hold one step above the chosen thresholds, so they never sit
+    right under an in-KB question. Ties go to the lower thresholds, which block less.
+    ``min_bm25_share`` keeps its ``current`` value.
     """
     if any(outcome.case.split != "dev" for outcome in outcomes):
         raise ValueError("thresholds are tuned on the dev split only (evaluation §2.4)")
-    candidates = [
-        current.model_copy(update={"min_bm25": bm25, "min_dense": dense})
-        for bm25 in _midpoints(outcome.result.best_bm25 for outcome in outcomes)
-        for dense in _midpoints(outcome.result.best_dense for outcome in outcomes)
+    # The other evidence doesn't depend on these thresholds: what it covers can't be blocked.
+    highest = current.model_copy(update={"min_bm25": float("inf"), "min_dense": float("inf")})
+    open_cases = [outcome for outcome in outcomes if coverage_code(outcome.result.evidence, highest) == "none"]
+    bm25 = np.array([outcome.result.evidence.best_bm25 for outcome in open_cases])
+    dense = np.array([outcome.result.evidence.best_dense for outcome in open_cases])
+    in_kb = np.array([outcome.case.in_kb for outcome in open_cases], dtype=bool)
+
+    bm25_grid = np.arange(0, bm25.max(initial=0) + 3 * BM25_STEP, BM25_STEP)
+    dense_grid = np.arange(0, round(1 / COSINE_STEP) + 1) * COSINE_STEP
+
+    def blocked(group: np.ndarray) -> np.ndarray:
+        """How many cases of the group each (BM25, cosine) pair of thresholds blocks."""
+        below_bm25 = (bm25[group, None] < bm25_grid).astype(int)
+        return below_bm25.T @ (dense[group, None] < dense_grid).astype(int)
+
+    safe = blocked(in_kb)[1:, 1:] == 0                          # one step above, in both
+    caught = np.where(safe, blocked(~in_kb)[:-1, :-1], -1)
+    best = np.argwhere(caught == caught.max())
+    row, column = min(best.tolist(), key=lambda cell: (cell[1], cell[0]))
+    return current.model_copy(
+        update={"min_bm25": round(float(bm25_grid[row]), 3), "min_dense": round(float(dense_grid[column]), 3)}
+    )
+
+
+def leave_one_out(outcomes: Sequence[Outcome], current: CoverageSettings) -> CoverageMetrics:
+    """Each question judged by thresholds tuned without it: what to expect from new questions."""
+    parts = [
+        coverage_metrics([outcome], tune_coverage([other for other in outcomes if other is not outcome], current))
+        for outcome in outcomes
     ]
-
-    def preference(settings: CoverageSettings) -> tuple[float, ...]:
-        metrics = coverage_metrics(outcomes, settings)
-        return (metrics.true_none, -metrics.false_none, -settings.min_dense, -settings.min_bm25)
-
-    allowed = [c for c in candidates if coverage_metrics(outcomes, c).false_none_rate <= MAX_FALSE_NONE]
-    return max(allowed, key=preference)
-
-
-def _midpoints(scores: Iterable[float]) -> list[float]:
-    """0 (never `none`), then the middle of each gap, rounded as they are written in the config."""
-    ordered = sorted(set(scores))
-    return sorted({0.0, *(round((low + high) / 2, 3) for low, high in zip(ordered, ordered[1:], strict=False))})
+    return CoverageMetrics(
+        in_kb=sum(part.in_kb for part in parts),
+        false_none=sum(part.false_none for part in parts),
+        out_of_kb=sum(part.out_of_kb for part in parts),
+        true_none=sum(part.true_none for part in parts),
+    )
 
 
 # --- rare identifiers --------------------------------------------------------------------------
 
-# Field and reason names, as Kubernetes writes them: `targetPort`, `ImagePullBackOff`.
-_IDENTIFIER = re.compile(r"\b(?:[a-z]+(?:[A-Z][a-z0-9]*)+|(?:[A-Z][a-z0-9]+){2,})\b")
 _IDENTIFIER_QUESTION = "how do I set {} on my pod?"
 _RARE_IN_CHUNKS = 2
 
 
+def identifier_counts(chunks: Iterable[Chunk]) -> Counter[str]:
+    """In how many chunks each identifier of the base is written."""
+    return Counter(name for chunk in chunks for name in identifiers(chunk.text))
+
+
 def rare_identifiers(chunks: Iterable[Chunk]) -> list[str]:
     """Identifiers written in one or two chunks of the whole base."""
-    counts = Counter(name for chunk in chunks for name in set(_IDENTIFIER.findall(chunk.text)))
-    return sorted(name for name, count in counts.items() if count <= _RARE_IN_CHUNKS)
+    return sorted(name for name, count in identifier_counts(chunks).items() if count <= _RARE_IN_CHUNKS)
 
 
-def identifier_recall(retriever: Retriever, identifiers: Sequence[str]) -> float:
+def identifier_recall(retriever: Retriever, names: Sequence[str]) -> float:
     """How often a question that names a rare identifier finds a chunk where it is written.
 
     A probe, not a quality metric: it is generated, needs no labels, and favors exact matching. It
@@ -155,12 +178,12 @@ def identifier_recall(retriever: Retriever, identifiers: Sequence[str]) -> float
     """
     found = sum(
         any(
-            name in _IDENTIFIER.findall(hit.chunk.text)
+            name in identifiers(hit.chunk.text)
             for hit in retriever.search(_IDENTIFIER_QUESTION.format(name), top_k=RECALL_AT).chunks
         )
-        for name in identifiers
+        for name in names
     )
-    return _ratio(found, len(identifiers))
+    return _ratio(found, len(names))
 
 
 def percentile_95(values: Sequence[float]) -> float:

@@ -7,6 +7,7 @@ import pytest
 
 from kube_assistant.retrieval.bm25 import Bm25
 from kube_assistant.retrieval.fusion import order, ranks, reciprocal_rank_fusion, weighted_sum
+from kube_assistant.retrieval.identifiers import identifiers
 from kube_assistant.retrieval.settings import Bm25Settings, TokenizerSettings
 from kube_assistant.retrieval.tokenizer import tokenize
 
@@ -34,6 +35,11 @@ def test_tokens_of_kubernetes_terms(compounds: str, text: str, expected: list[st
 def test_stopwords_are_dropped_but_not_the_words_that_change_the_meaning() -> None:
     settings = TokenizerSettings(compounds="keep", stopwords=True)
     assert tokenize("Why is my pod not up?", settings) == ["pod", "not", "up"]
+
+
+def test_identifiers_are_joined_names_and_nothing_else() -> None:
+    text = "targetPort, `OOMKilled` and spec.hostIP; not Pod, URLs, 128MiB, MiB, grace-period or 2024T10Z"
+    assert identifiers(text) == {"targetPort", "OOMKilled", "hostIP"}
 
 
 def test_bm25_score_by_hand() -> None:

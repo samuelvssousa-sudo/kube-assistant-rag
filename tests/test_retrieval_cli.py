@@ -108,7 +108,7 @@ def test_the_report_is_deterministic_and_never_shows_test_questions(root: Path) 
         assert _run(root, "experiments") == 0
         reports.append((root / cli.REPORT_PATH).read_text(encoding="utf-8"))
     assert reports[0] == reports[1]
-    for expected in ("BM25 only", "Embeddings only", "## By variant", "## By use case", "### dev-003: ram", "(D16)"):
+    for expected in ("BM25 only", "Embeddings only", "## By variant", "## By use case", "### dev-003: ram", "(D16)", "| Leave-one-out |"):
         assert expected in reports[0]
     assert "SECRET" not in reports[0]
 
