@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from kube_assistant.schemas.guard import (
+    CONFIRMATION_TURNS,
     MAX_HELD_COMMANDS,
     GuardCheck,
     GuardContext,
@@ -27,7 +28,8 @@ OUTPUT: dict[str, Any] = {
     "coverage": "full",
     "memory_candidates": [
         {"kind": "profile", "key": "cluster_version", "value": "1.31"},
-        {"kind": "incident", "service": "payments-api", "symptom": "CrashLoopBackOff", "root_cause": "OOM", "fix": None},
+        {"kind": "incident", "service": "payments-api", "symptom": "CrashLoopBackOff", "root_cause": "OOM", "fix": None,
+         "evidence": "Last State: Terminated, Reason: OOMKilled"},
     ],
     "incident_refs": ["inc_0042"],
 }
@@ -42,11 +44,11 @@ CONTEXT: dict[str, Any] = {
 }
 
 
-def _pending(count: int, token: str = "7f3a") -> PendingAction:
+def _pending(count: int, token: str = "7f3a", turns_left: int = CONFIRMATION_TURNS) -> PendingAction:
     held = HeldCommand(command="kubectl delete pod web", purpose="", impact="delete Pod `web`")
     return PendingAction(
         action_id="a1", type="l2_command", commands=(held,) * count, token=token,
-        created_at=datetime(2026, 1, 1, tzinfo=UTC), turns_left=3,
+        created_at=datetime(2026, 1, 1, tzinfo=UTC), turns_left=turns_left,
     )
 
 
@@ -90,6 +92,13 @@ def test_a_pending_action_has_a_valid_token_and_one_to_five_commands() -> None:
     for count, token in [(0, "7f3a"), (MAX_HELD_COMMANDS + 1, "7f3a"), (1, "confirm"), (1, "7F3A")]:
         with pytest.raises(ValidationError):
             _pending(count, token)
+
+
+def test_an_expired_action_is_not_stored() -> None:
+    _pending(1, turns_left=1)                           # the last turn in which it can be confirmed
+    for turns_left in (0, CONFIRMATION_TURNS + 1):
+        with pytest.raises(ValidationError, match="turns_left"):
+            _pending(1, turns_left=turns_left)
 
 
 def test_a_pending_action_is_never_silent() -> None:

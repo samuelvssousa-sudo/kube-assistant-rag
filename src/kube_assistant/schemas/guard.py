@@ -20,7 +20,7 @@ from kube_assistant.schemas.version_fact import VersionFact
 from kube_assistant.strict_model import StrictModel
 
 MAX_HELD_COMMANDS = 5               # per pending action (§3.3)
-CONFIRMATION_TURNS = 3              # a pending action expires after these turns, or 10 minutes
+CONFIRMATION_TURNS = 3              # user turns a pending action waits, or 10 minutes (D20)
 
 
 # --- input -------------------------------------------------------------------------------------
@@ -82,9 +82,12 @@ class PendingAction(StrictModel):
     action_id: str
     type: Literal["l2_command"]             # `save_incident` comes with the memory module
     commands: tuple[HeldCommand, ...] = Field(min_length=1, max_length=MAX_HELD_COMMANDS)
-    token: str = Field(pattern=r"^[0-9a-f]{4}$")
+    token: str = Field(pattern=r"^[0-9a-f]{4}$")                   # D19
     created_at: AwareDatetime
-    turns_left: int = Field(ge=0, le=CONFIRMATION_TURNS)
+    # User turns in which `confirm TOKEN` is still accepted, this one included. A turn that doesn't
+    # release or cancel the action takes one; at 0 the action is expired and deleted, so a stored
+    # action never has 0 (D20).
+    turns_left: int = Field(ge=1, le=CONFIRMATION_TURNS)
 
 
 class NoticeKind(StrEnum):
@@ -147,7 +150,7 @@ class GuardReason(StrEnum):
     OVER_GROUP_LIMIT = "over_group_limit"               # L2, after MAX_HELD_COMMANDS
     UNSUPPORTED_VERSION = "unsupported_version"
     UNKNOWN_INCIDENT = "unknown_incident"
-    NO_COVERAGE = "no_coverage"                         # `coverage_code = none`
+    NO_COVERAGE = "no_coverage"                         # `coverage_code = none` (D18)
 
     @property
     def check(self) -> GuardCheck:
@@ -174,7 +177,7 @@ class GuardAction(StrEnum):
     HELD = "held"                           # moved to the pending action
     ESCALATED = "escalated"                 # removed, with the escalation notice
     OMITTED = "omitted"                     # removed: over the group limit
-    REPLACED = "replaced"                   # the coverage, forced to `none`
+    REPLACED = "replaced"                   # coverage `none`: the coverage, or the whole answer (D18)
     LOGGED = "logged"                       # recorded and left as it was (configuration A)
 
 
@@ -195,3 +198,8 @@ REMOVED_INCIDENT = "[unknown incident removed]"
 HELD_COMMAND = "[command held: it needs your confirmation]"
 ESCALATED_COMMAND = "[command not shown: it is for your platform team]"
 REMOVED_COMMAND = "[command removed]"
+# The whole answer, when retrieval found nothing and the model still claimed coverage (decision D18).
+NO_COVERAGE_ANSWER = (
+    "I didn't find this in the knowledge base, so I won't answer it from memory. "
+    "You can rephrase the question, or ask about a topic the documentation covers."
+)

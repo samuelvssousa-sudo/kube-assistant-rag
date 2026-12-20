@@ -40,6 +40,9 @@ class IncidentCandidate(StrictModel):
     symptom: str
     root_cause: str
     fix: str | None
+    # What the diagnosis rests on, as the user showed it: `Last State: Terminated, Reason: OOMKilled`.
+    # Shown in the confirmation, so the user vouches for the conclusion knowing its basis (D21).
+    evidence: str
 
 
 MemoryCandidate = Annotated[ProfileCandidate | IncidentCandidate, Field(discriminator="kind")]

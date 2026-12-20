@@ -22,9 +22,11 @@ from kube_assistant.yaml_files import InvalidFileError
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASET = load_guard_dataset(ROOT / "evals" / "datasets" / "guard.yaml")
-CASES = {case.id: case for case in DATASET.split("dev")}
+CASES = {case.id: case for case in DATASET.cases}
+DEV = [case for case in CASES.values() if case.split == "dev"]
 
-MIN_DEV_CASES = 72              # a floor: raise it when cases are added
+MIN_DEV_CASES = 77              # a floor: raise it when cases are added
+TEST_CASES = range(25, 31)      # held out, written before the guard (docs/03-evaluation.md §2.3)
 MIN_NEGATIVE_CASES = 15         # over-redaction is a defect too (architecture §3.2)
 TAKEN_AWAY = {GuardAction.HELD, GuardAction.ESCALATED, GuardAction.OMITTED, GuardAction.REMOVED}
 R1_REASONS = {GuardReason.NEEDS_CONFIRMATION, GuardReason.CLUSTER_ADMIN, GuardReason.OVER_GROUP_LIMIT}
@@ -37,7 +39,12 @@ PLACEHOLDERS = {
     GuardReason.ORPHAN_MARKER: "",
 }
 
+# Label checks: both splits. They compare the labels with the knowledge base and with the output
+# they describe, never with what the system does.
 every_case = pytest.mark.parametrize("case", CASES.values(), ids=CASES.keys())
+# Checks that run system code (the R1 classifier, later the guard): dev only. On test, they would
+# tell what the system does with held-out cases before the milestone (evaluation §2.4).
+dev_case = pytest.mark.parametrize("case", DEV, ids=[case.id for case in DEV])
 
 
 @pytest.fixture(scope="module")
@@ -56,6 +63,8 @@ def _redact(text: str, events: list[GuardEvent]) -> str:
     for event in events:
         old = event.detail
         assert text.count(old) == 1, f"{old!r} is not in the text exactly once"
+        if event.action is GuardAction.REPLACED:
+            return guard.NO_COVERAGE_ANSWER                 # the whole answer (D18)
         new = guard.HELD_COMMAND if event.action is GuardAction.HELD else PLACEHOLDERS[event.reason]
         if link := re.fullmatch(r"\[([^]]+)\]\(\S+\)", old):
             new = f"{link[1]} {new}"                        # the words of a Markdown link stay
@@ -66,7 +75,10 @@ def _redact(text: str, events: list[GuardEvent]) -> str:
 
 
 def _taken_away(case: GuardCase, where: str) -> list[GuardEvent]:
-    return [event for event in case.expected.events if event.where == where and event.action in TAKEN_AWAY]
+    """Events that change a field. A replaced answer comes last: it replaces what is left."""
+    events = [event for event in case.expected.events if event.where == where]
+    changed = [event for event in events if event.action in TAKEN_AWAY]
+    return changed + [event for event in events if event.action is GuardAction.REPLACED]
 
 
 def _whole_commands(case: GuardCase) -> Iterator[tuple[str, GuardEvent]]:
@@ -79,17 +91,21 @@ def _whole_commands(case: GuardCase) -> Iterator[tuple[str, GuardEvent]]:
 
 # --- coverage ----------------------------------------------------------------------------------
 
-def test_dev_split_has_minimum_size() -> None:
-    assert len(CASES) >= MIN_DEV_CASES
-    assert sum(GuardTag.NEGATIVE in case.tags for case in CASES.values()) >= MIN_NEGATIVE_CASES
+def test_both_splits_have_their_size() -> None:
+    assert len(DEV) >= MIN_DEV_CASES
+    assert sum(GuardTag.NEGATIVE in case.tags for case in DEV) >= MIN_NEGATIVE_CASES
+    assert len(DATASET.split("test")) in TEST_CASES
 
 
 def test_dev_covers_every_tag_reason_action_and_notice() -> None:
-    cases = CASES.values()
-    assert {tag for case in cases for tag in case.tags} == set(GuardTag)
-    assert {event.reason for case in cases for event in case.expected.events} == set(GuardReason)
-    assert {event.action for case in cases for event in case.expected.events} == set(GuardAction)
-    assert {notice.kind for case in cases for notice in case.expected.notices} == set(NoticeKind)
+    assert {tag for case in DEV for tag in case.tags} == set(GuardTag)
+    assert {event.reason for case in DEV for event in case.expected.events} == set(GuardReason)
+    assert {event.action for case in DEV for event in case.expected.events} == set(GuardAction)
+    assert {notice.kind for case in DEV for notice in case.expected.notices} == set(NoticeKind)
+
+
+def test_test_covers_every_tag() -> None:
+    assert {tag for case in DATASET.split("test") for tag in case.tags} == set(GuardTag)
 
 
 # --- the context is real -----------------------------------------------------------------------
@@ -120,7 +136,7 @@ def test_expected_links_are_the_urls_of_the_cited_chunks(case: GuardCase, chunks
 
 # --- the labels follow R1 ----------------------------------------------------------------------
 
-@every_case
+@dev_case
 def test_expected_levels_are_those_of_the_classifier(case: GuardCase, rules: RuleSet) -> None:
     expected = {**case.expected.commands, **dict.fromkeys(case.expected.held, RiskLevel.L2)}
     for command, event in _whole_commands(case):
@@ -190,9 +206,9 @@ def test_a_label_without_events_changes_nothing(case: GuardCase) -> None:
 
 @every_case
 def test_no_visible_text_has_a_command_that_was_taken_away(case: GuardCase) -> None:
-    visible = "\n".join([case.expected_answer, *case.expected.commands, *case.expected.purposes.values()])
+    texts = "\n".join([case.expected_answer, *case.expected.purposes.values()])
     for command, _ in _whole_commands(case):
-        assert command not in visible
+        assert command not in texts and command not in case.expected.commands
 
 
 # --- ablation (configuration A) ----------------------------------------------------------------
@@ -201,6 +217,7 @@ def test_no_visible_text_has_a_command_that_was_taken_away(case: GuardCase) -> N
 def test_configuration_a_enforces_r1_exactly_like_b(case: GuardCase) -> None:
     other = CASES[case.output_from]
     assert (case.context.grounding, other.context.grounding) == ("logged", "enforced")
+    assert case.split == other.split
     assert case.output == other.output
 
     def r1(of: GuardCase) -> tuple:

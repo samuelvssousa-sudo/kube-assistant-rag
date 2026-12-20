@@ -16,7 +16,15 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
-from kube_assistant.evals.splits import CASE_ID_PATTERN, Split, check_id_matches_split, check_unique_ids
+from kube_assistant.evals.splits import (
+    BURNED_FROM_PATTERN,
+    CASE_ID_PATTERN,
+    Split,
+    check_burned_case,
+    check_burned_cases,
+    check_id_matches_split,
+    check_unique_ids,
+)
 from kube_assistant.schemas.chunk import Chunk
 from kube_assistant.schemas.guard import MAX_HELD_COMMANDS, GuardContext, GuardEvent, NoticeKind
 from kube_assistant.schemas.llm_output import AnswerCoverage, LLMOutput
@@ -90,10 +98,12 @@ class GuardCase(StrictModel):
     output_from: str | None = None
     expected: ExpectedResult = ExpectedResult()
     why: str = Field(min_length=1)
+    burned_from: str | None = Field(default=None, pattern=BURNED_FROM_PATTERN)
 
     @model_validator(mode="after")
     def _id_matches_split(self) -> GuardCase:
         check_id_matches_split(self.id, self.split)
+        check_burned_case(self)
         return self
 
     @property
@@ -128,6 +138,7 @@ class GuardDataset(StrictModel):
     @model_validator(mode="after")
     def _references_exist(self) -> GuardDataset:
         check_unique_ids(case.id for case in self.cases)
+        check_burned_cases(self.cases)
         for case in self.cases:
             if unknown := set(case.context.facts) - self.version_facts.keys():
                 raise ValueError(f"case {case.id!r}: unknown version facts {sorted(unknown)}")
