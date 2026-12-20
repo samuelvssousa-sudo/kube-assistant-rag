@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from kube_assistant.schemas.retrieval import RetrievalResult
 
 RECALL_AT = 5
 MRR_AT = 10
+MAX_LATENCY_P95_MS = 100        # acceptance criterion of the retrieval
 # Steps in which the thresholds are tried: 61 questions can't support more digits.
 BM25_STEP = 0.5
 COSINE_STEP = 0.01
@@ -184,6 +186,17 @@ def identifier_recall(retriever: Retriever, names: Sequence[str]) -> float:
         for name in names
     )
     return _ratio(found, len(names))
+
+
+def search_latencies(retriever: Retriever, cases: Sequence[RetrievalCase]) -> list[float]:
+    """Milliseconds of each search, with the index and the model loaded."""
+    retriever.search(cases[0].question)                 # the first search warms the model up
+    latencies = []
+    for case in cases:
+        start = time.perf_counter()
+        retriever.search(case.question)
+        latencies.append(1000 * (time.perf_counter() - start))
+    return latencies
 
 
 def percentile_95(values: Sequence[float]) -> float:

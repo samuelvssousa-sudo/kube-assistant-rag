@@ -14,6 +14,7 @@ from kube_assistant.evals.retrieval_cases import (
     load_retrieval_dataset,
     unknown_labels,
 )
+from kube_assistant.evals.retrieval_reviews import FailureReview
 from kube_assistant.schemas.chunk import Chunk
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,6 +68,28 @@ def test_every_label_is_a_section_of_the_committed_chunks(dataset: RetrievalData
     assert unknown_labels(dataset.cases, [Chunk.model_validate_json(line) for line in lines]) == []
 
 
+def test_a_burned_case_must_have_left_the_test_split() -> None:
+    """Evaluation §2.4, rule 4: it moves to dev; a copy in test would still be scored."""
+    burned = CASE | {"burned_from": "test-001"}
+    RetrievalDataset.model_validate({"version": 1, "cases": [burned]})
+    with pytest.raises(ValidationError, match="still in test"):
+        RetrievalDataset.model_validate({"version": 1, "cases": [burned, CASE | {"id": "test-001", "split": "test"}]})
+
+
+@pytest.mark.parametrize(
+    "review",
+    [
+        {"id": "test-001", "verdict": "system_error", "reason": "Read from test."},
+        {"id": "dev-001", "verdict": "system_error", "reason": "But labels changed.", "added": ["pod-lifecycle#pod-phase"]},
+        {"id": "dev-001", "verdict": "incomplete_label", "reason": "Which label?"},
+        {"id": "dev-001", "verdict": "system_error", "reason": ""},
+    ],
+)
+def test_a_review_needs_a_dev_case_a_reason_and_labels_that_match(review: dict) -> None:
+    with pytest.raises(ValidationError):
+        FailureReview.model_validate(review)
+
+
 CASE = {"id": "dev-001", "split": "dev", "use_case": "UC1", "variant": "literal", "question": "Why?",
         "relevant": ["pod-lifecycle#pod-phase"]}
 
@@ -81,6 +104,7 @@ CASE = {"id": "dev-001", "split": "dev", "use_case": "UC1", "variant": "literal"
         {"split": "test"},
         {"variant": "slang"},
         {"why": "unknown field"},
+        {"id": "test-001", "split": "test", "burned_from": "test-002"},     # a burned case belongs to dev
     ],
 )
 def test_the_schema_rejects_inconsistent_cases(change: dict) -> None:

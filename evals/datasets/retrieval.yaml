@@ -1,6 +1,7 @@
 # Golden set of the retrieval: metric 6 (Recall@5), and the `none` signal behind metrics 7 and 8
 # (docs/03-evaluation.md). Written before the search existed; never change a label to make the
-# search pass. If a label is wrong, the documentation section is the proof.
+# search pass. If a label is wrong, the documentation section is the proof. Labels added after a
+# failure are recorded, with the criterion and the reason, in retrieval_reviews.yaml.
 #
 # Fields of each case:
 #   id         "<split>-<number>"; never reused
@@ -13,6 +14,7 @@
 #              that the orchestrator appends (decision D2)
 #   relevant   EVERY section that answers the question, as page#section. Empty only for UC4: the
 #              question is out of the knowledge base
+#   burned_from  (optional) the test case this dev case was, before its failure was read (§2.4, rule 4)
 #
 # Topics the documentation only mentions in passing (Ingress, autoscaling, RBAC) are partial
 # coverage, a judgment of the LLM (R3, metric 7b): they are not in this set.
@@ -367,6 +369,10 @@ cases:
       - manage-resources-containers#resource-requests-and-limits-of-pod-and-container
       - manage-resources-containers#example-1
       - manage-resources-containers#resizing-container-resources
+      - assign-memory-resource#exceed-a-container-s-memory-limit
+      - assign-memory-resource#specify-a-memory-request-that-is-too-big-for-your-nodes
+      - manage-resources-containers#example-2
+      - assign-pod-level-resources#create-a-pod-with-resource-requests-and-limits-at-both-pod-level-and-container-level
 
   - id: dev-038
     split: dev
@@ -415,6 +421,8 @@ cases:
       - debug-service#does-the-service-work-by-ip
       - debug-service#is-the-service-defined-correctly
       - debug-service#are-the-pods-working
+      - debug-service#is-kube-proxy-proxying
+      - debug-service#does-the-service-have-any-endpointslices
 
   - id: dev-043
     split: dev
@@ -591,6 +599,7 @@ cases:
     relevant:
       - configure-liveness-readiness-startup-probes#define-readiness-probes
       - pod-lifecycle#readiness-probe
+      - configure-liveness-readiness-startup-probes#define-a-tcp-liveness-probe
 
   - id: dev-065
     split: dev

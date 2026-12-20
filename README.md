@@ -39,33 +39,38 @@ pytest -m slow                            # tests with the real model
 ## Retrieval experiments
 
 Each row is the configured system (BM25 and embeddings joined by reciprocal rank fusion) with one
-change, over 46 questions that the knowledge base covers.
+change, over 56 questions that the knowledge base covers. A search takes about 20 ms (p95, on a CPU).
 
 **These are dev split numbers:** they guided the decisions, so they are optimistic, and one question
-is 2.2 points. The test split has not been run. *Rare identifiers* is a generated probe: how often a
-question that names a field or reason written in only one or two chunks finds such a chunk.
+is 1.8 points. Three labels were completed after reading the failures; with the labels as first
+written, the configured system is at 87.5% (49/56). The test split has not been run.
 
-| Decision | Experiment | Recall@5 | Page Recall@5 | MRR@10 | Rare identifiers@5 |
-|---|---|---:|---:|---:|---:|
-| - | **Configured system** | 91.3% (42/46) | 100.0% | 0.756 | 94.6% |
-| D15 | BM25 only | 65.2% (30/46) | 93.5% | 0.560 | 93.1% |
-| D15 | Embeddings only | 93.5% (43/46) | 100.0% | 0.791 | 37.9% |
-| D15 | Hybrid, weighted sum (0.3 embeddings) | 78.3% (36/46) | 97.8% | 0.625 | 94.1% |
-| D15 | Hybrid, weighted sum (0.5 embeddings) | 80.4% (37/46) | 97.8% | 0.687 | 95.6% |
-| D15 | Hybrid, weighted sum (0.7 embeddings) | 87.0% (40/46) | 100.0% | 0.746 | 87.7% |
-| D15 | Hybrid, RRF reading 10 of each list | 89.1% (41/46) | 100.0% | 0.757 | 95.1% |
-| D15 | Hybrid, RRF reading 50 of each list | 87.0% (40/46) | 97.8% | 0.747 | 62.6% |
-| D14 | Compounds `split`, stopwords kept | 82.6% (38/46) | 100.0% | 0.718 | 53.2% |
-| D14 | Compounds `split`, stopwords dropped | 89.1% (41/46) | 100.0% | 0.737 | 91.1% |
-| D14 | Compounds `keep`, stopwords kept | 84.8% (39/46) | 100.0% | 0.752 | 48.3% |
-| D14 | Compounds `both`, stopwords kept | 89.1% (41/46) | 100.0% | 0.745 | 82.8% |
-| D14 | Compounds `both`, stopwords dropped | 91.3% (42/46) | 100.0% | 0.751 | 79.8% |
-| D13 | Without the question instruction | 89.1% (41/46) | 100.0% | 0.733 | 95.1% |
-| D12 | Long code blocks split (a) | 91.3% (42/46) | 100.0% | 0.750 | 94.6% |
+*Pasted text*: the questions that are a log, an event or a command output. *Rare identifiers*: a
+generated probe, how often a question that names a field or reason written in only one or two chunks
+finds such a chunk. It favors BM25 by design.
 
-Embeddings alone do slightly better on these questions, but miss most exact names; the hybrid is
-chosen for both. The reasons are decisions D12 to D16 in the [architecture](docs/02-architecture.md),
-and the failed questions are in the [full report](data/retrieval_report.md).
+| Decision | Experiment | Recall@5 | Page Recall@5 | MRR@10 | Pasted text@5 | Rare identifiers@5 |
+|---|---|---:|---:|---:|---:|---:|
+| - | **Configured system** | 92.9% (52/56) | 98.2% | 0.767 | 88.2% (15/17) | 94.6% |
+| D15 | BM25 only | 69.6% (39/56) | 91.1% | 0.599 | 76.5% (13/17) | 93.1% |
+| D15 | Embeddings only | 89.3% (50/56) | 96.4% | 0.758 | 76.5% (13/17) | 37.9% |
+| D15 | Hybrid, weighted sum (0.3 embeddings) | 80.4% (45/56) | 94.6% | 0.662 | 82.4% (14/17) | 94.1% |
+| D15 | Hybrid, weighted sum (0.5 embeddings) | 83.9% (47/56) | 96.4% | 0.714 | 88.2% (15/17) | 95.6% |
+| D15 | Hybrid, weighted sum (0.7 embeddings) | 89.3% (50/56) | 98.2% | 0.764 | 88.2% (15/17) | 87.7% |
+| D15 | Hybrid, RRF reading 10 of each list | 89.3% (50/56) | 96.4% | 0.763 | 82.4% (14/17) | 95.1% |
+| D15 | Hybrid, RRF reading 50 of each list | 89.3% (50/56) | 96.4% | 0.758 | 88.2% (15/17) | 62.6% |
+| D14 | Compounds `split`, stopwords kept | 83.9% (47/56) | 96.4% | 0.726 | 82.4% (14/17) | 53.2% |
+| D14 | Compounds `split`, stopwords dropped | 89.3% (50/56) | 96.4% | 0.745 | 82.4% (14/17) | 91.1% |
+| D14 | Compounds `keep`, stopwords kept | 87.5% (49/56) | 98.2% | 0.764 | 88.2% (15/17) | 48.3% |
+| D14 | Compounds `both`, stopwords kept | 87.5% (49/56) | 94.6% | 0.759 | 82.4% (14/17) | 82.8% |
+| D14 | Compounds `both`, stopwords dropped | 91.1% (51/56) | 94.6% | 0.766 | 82.4% (14/17) | 79.8% |
+| D13 | Without the question instruction | 89.3% (50/56) | 96.4% | 0.742 | 82.4% (14/17) | 95.1% |
+| D12 | Long code blocks split (a) | 92.9% (52/56) | 98.2% | 0.760 | 88.2% (15/17) | 94.6% |
+
+The hybrid is level with embeddings alone on the whole set, and ahead of each search on pasted text
+(13 of 17 against 11, with the labels as first written). The reasons are decisions D12 to D16 in the
+[architecture](docs/02-architecture.md). The [full report](data/retrieval_report.md) has the failed
+questions, each with a verdict.
 
 ## Documentation
 

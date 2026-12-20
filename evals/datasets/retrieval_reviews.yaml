@@ -1,0 +1,70 @@
+# Why each dev question failed, decided by reading the documentation (docs/03-evaluation.md §3).
+# Dev only: a test failure is never read case by case, unless the case is burned (§2.4, rule 4).
+#
+# verdict
+#   system_error       the labels are right, and the search missed them
+#   incomplete_label   a section in the first 5 also answers, and the golden set didn't list it
+#
+# Criterion for adding a label: read alone, the section answers the question, or gives the next step
+# for that exact symptom. Being about the same topic is not enough. The criterion is then applied to
+# the whole base, not only to the section that was found. In doubt, the label doesn't change.
+#
+# `added` lists the labels that the review put in retrieval.yaml, so the report can also show the
+# metric with the labels as they were first written.
+
+version: 1
+reviews:
+  - id: dev-002
+    verdict: system_error
+    reason: >-
+      The answer is the back-off delay of restarts. The chunk found about restart delays is a note on
+      two feature gates, and the others are about kubelet restarts, rollouts and image pulls.
+
+  - id: dev-018
+    verdict: system_error
+    reason: >-
+      None of the five says whether a change reaches running pods. The ConfigMap chunks found show
+      how to consume one, not what happens when it is updated.
+
+  - id: dev-037
+    verdict: incomplete_label
+    reason: >-
+      The question is where the memory limit is set. The exercise on exceeding a memory limit shows a
+      manifest with the container's `resources.limits.memory`, as the labeled `example-1` does. The
+      same holds for the other sections whose manifest sets the memory limit of a container.
+    added:
+      - assign-memory-resource#exceed-a-container-s-memory-limit
+      - assign-memory-resource#specify-a-memory-request-that-is-too-big-for-your-nodes
+      - manage-resources-containers#example-2
+      - assign-pod-level-resources#create-a-pod-with-resource-requests-and-limits-at-both-pod-level-and-container-level
+
+  - id: dev-042
+    verdict: incomplete_label
+    reason: >-
+      The kube-proxy section runs this very command (`curl 10.0.1.175:80`) and says what to check
+      "if this still fails". The EndpointSlices section is the step between two labeled ones, for the
+      same symptom.
+    added:
+      - debug-service#is-kube-proxy-proxying
+      - debug-service#does-the-service-have-any-endpointslices
+
+  - id: dev-063
+    verdict: system_error
+    reason: >-
+      The chunks match the columns of `kubectl get pods`, not the status. The rollback section shows a
+      pod in an image pull loop, but its subject is undoing a rollout, not a failed pull: in doubt,
+      not a label.
+
+  - id: dev-064
+    verdict: incomplete_label
+    reason: >-
+      The TCP probe section explains a readiness probe that can't connect to port 8080, and its
+      effect: the pod is marked unready and gets no traffic. The labeled sections say the same.
+    added:
+      - configure-liveness-readiness-startup-probes#define-a-tcp-liveness-probe
+
+  - id: dev-069
+    verdict: system_error
+    reason: >-
+      The chunks match the fields of the output (type, port, target port). None explains `<none>` in
+      Endpoints: the section on the Service definition checks ports, not the selector.

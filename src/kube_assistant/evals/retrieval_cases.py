@@ -44,6 +44,7 @@ class RetrievalCase(BaseModel):
     variant: Variant
     question: str = Field(min_length=1)
     relevant: tuple[str, ...]
+    burned_from: str | None = Field(default=None, pattern=r"^test-\d{3}$")
 
     @property
     def in_kb(self) -> bool:
@@ -65,6 +66,8 @@ class RetrievalCase(BaseModel):
         # An empty list must be a decision (out of the knowledge base), never a forgotten label.
         if self.in_kb == (self.use_case == OUT_OF_KB_USE_CASE):
             raise ValueError(f"case {self.id!r}: {OUT_OF_KB_USE_CASE} cases, and only they, have no relevant section")
+        if self.burned_from and self.split != "dev":
+            raise ValueError(f"case {self.id!r}: a burned case belongs to dev")
         return self
 
 
@@ -79,6 +82,9 @@ class RetrievalDataset(BaseModel):
     @model_validator(mode="after")
     def _unique_ids(self) -> RetrievalDataset:
         check_unique_ids(case.id for case in self.cases)
+        kept = {case.burned_from for case in self.cases} & {case.id for case in self.cases}
+        if kept:
+            raise ValueError(f"burned cases still in test: {sorted(kept)}")
         return self
 
     def split(self, name: Split) -> tuple[RetrievalCase, ...]:

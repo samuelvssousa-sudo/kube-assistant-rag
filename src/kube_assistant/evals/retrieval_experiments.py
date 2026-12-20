@@ -1,30 +1,33 @@
 """The retrieval experiments, all on the dev split, and the report they are decided from.
 
 Each experiment is the configured system with one thing changed, so a difference has one cause.
-The report (data/retrieval_report.md) has no dates or timings: the same index, golden set and
-settings give the same text.
+The same index, golden set and settings give the same report (data/retrieval_report.md), except for
+the one line with the measured latency.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 
 import numpy as np
 
-from kube_assistant.evals.retrieval_cases import RetrievalCase
+from kube_assistant.evals.retrieval_cases import RetrievalCase, Variant
 from kube_assistant.evals.retrieval_metrics import (
+    MAX_LATENCY_P95_MS,
     MRR_AT,
     RECALL_AT,
     Outcome,
     coverage_metrics,
     identifier_recall,
     leave_one_out,
+    percentile_95,
     ranking_metrics,
     rare_identifiers,
     run_cases,
     tune_coverage,
 )
+from kube_assistant.evals.retrieval_reviews import FailureReview, Verdict, labels_first_written
 from kube_assistant.retrieval.embedder import Embedder
 from kube_assistant.retrieval.index import SearchIndex
 from kube_assistant.retrieval.search import Retriever
@@ -67,7 +70,7 @@ def experiments(base: RetrievalSettings) -> list[Experiment]:
         return base.model_copy(update={section: getattr(base, section).model_copy(update=values)})
 
     rows = [Experiment("D15", name, change("fusion", method=method))
-            for method, name in (("bm25", "BM25 only"), ("dense", "Embeddings only"))]
+            for method, name in (("bm25", BM25_ONLY), ("dense", EMBEDDINGS_ONLY))]
     rows += [Experiment("D15", f"Hybrid, weighted sum ({weight:.1f} embeddings)",
                         change("fusion", method="weighted", dense_weight=weight)) for weight in (0.3, 0.5, 0.7)]
     rows += [Experiment("D15", f"Hybrid, RRF reading {depth} of each list",
@@ -85,6 +88,9 @@ def experiments(base: RetrievalSettings) -> list[Experiment]:
 
 
 CONFIGURED = "**Configured system**"
+BM25_ONLY = "BM25 only"
+EMBEDDINGS_ONLY = "Embeddings only"
+NOT_REVIEWED = "**Not reviewed yet.** Add a verdict to `evals/datasets/retrieval_reviews.yaml`."
 # The instruction the model card gives for short questions.
 DEFAULT_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 
@@ -107,32 +113,41 @@ def run_experiments(
 
 def experiments_table(results: Iterable[ExperimentResult]) -> str:
     lines = [
-        f"| Decision | Experiment | Recall@{RECALL_AT} | Page Recall@{RECALL_AT} | MRR@{MRR_AT} | Rare identifiers@{RECALL_AT} |",
-        "|---|---|---:|---:|---:|---:|",
+        f"| Decision | Experiment | Recall@{RECALL_AT} | Page Recall@{RECALL_AT} | MRR@{MRR_AT} "
+        f"| Pasted text@{RECALL_AT} | Rare identifiers@{RECALL_AT} |",
+        "|---|---|---:|---:|---:|---:|---:|",
     ]
     for result in results:
         m = ranking_metrics(result.outcomes)
+        pasted = ranking_metrics(o for o in result.outcomes if o.case.variant is Variant.PASTED)
         lines.append(
             f"| {result.experiment.decision} | {result.experiment.name} | {_percent(m.recall)} ({m.hits}/{m.cases}) "
-            f"| {_percent(m.page_recall)} | {m.mrr:.3f} | {_percent(result.identifier_recall)} |"
+            f"| {_percent(m.page_recall)} | {m.mrr:.3f} | {_percent(pasted.recall)} ({pasted.hits}/{pasted.cases}) "
+            f"| {_percent(result.identifier_recall)} |"
         )
     return "\n".join(lines)
 
 
-def render_report(results: Sequence[ExperimentResult], index: SearchIndex) -> str:
-    """``results`` starts with the configured system."""
+def render_report(
+    results: Sequence[ExperimentResult], index: SearchIndex, reviews: Mapping[str, FailureReview],
+    latencies: Sequence[float],
+) -> str:
+    """``results`` starts with the configured system; ``latencies`` are its searches, in ms."""
     configured = results[0]
     settings, outcomes = configured.experiment.settings, configured.outcomes
     in_kb = [outcome for outcome in outcomes if outcome.case.in_kb]
     sections = [
         _header(settings, index, outcomes),
-        "## Experiments\n\nEach row is the configured system with one change. *Rare identifiers*: how often a question that\n"
+        _latency_section(latencies),
+        "## Experiments\n\nEach row is the configured system with one change. *Pasted text*: Recall on the questions that are a log,\n"
+        "an event or a command output, written by hand. *Rare identifiers*: how often a question that\n"
         f"names a field or reason written in only one or two chunks ({len(rare_identifiers(index.chunks))} of them) "
-        "finds such a chunk: a\ngenerated probe for exact words, which the golden set has few of.\n\n" + experiments_table(results),
+        "finds such a chunk: a\ngenerated probe for exact words, which favors BM25 by design: read it after the pasted text.\n\n" + experiments_table(results),
         _coverage_section(outcomes, settings),
         "## By variant\n\n" + _breakdown(in_kb, "Variant", lambda case: case.variant.value),
         "## By use case\n\n" + _breakdown(in_kb, "Use case", lambda case: case.use_case),
-        _failures_section([outcome for outcome in in_kb if not outcome.is_hit]),
+        _failures_section([outcome for outcome in in_kb if not outcome.is_hit], reviews),
+        _corrections_section(results, reviews),
     ]
     return "\n\n".join(sections) + "\n"
 
@@ -198,16 +213,56 @@ def _breakdown(outcomes: Sequence[Outcome], title: str, key: Callable[[Retrieval
     return "\n".join(lines)
 
 
-def _failures_section(failures: Sequence[Outcome]) -> str:
+def _latency_section(latencies: Sequence[float]) -> str:
+    p95 = percentile_95(latencies)
+    return (
+        "## Latency\n\nOne search, with the index and the model loaded, on the machine that wrote this report. The criterion is a\n"
+        f"p95 under {MAX_LATENCY_P95_MS} ms. This is the only line that changes from one run to the next:\n\n"
+        f"- p95 **{p95:.0f} ms**, median {np.median(latencies):.0f} ms, {len(latencies)} searches: "
+        f"{'meets' if p95 < MAX_LATENCY_P95_MS else '**misses**'} the criterion."
+    )
+
+
+def _corrections_section(results: Sequence[ExperimentResult], reviews: Mapping[str, FailureReview]) -> str:
+    corrected = [review for review in reviews.values() if review.verdict is Verdict.INCOMPLETE_LABEL]
+    lines = [
+        f"## Corrected labels ({len(corrected)})",
+        "",
+        "Failures where a section in the first 5 also answered, and the golden set didn't list it. The criterion is in",
+        "`evals/datasets/retrieval_reviews.yaml`. Only failures of the configured system were reviewed, so corrections can",
+        "only raise its number, and they favor it over the others. **To compare the searches (D15), read the labels as first",
+        "written:**",
+        "",
+        f"| Search | Recall@{RECALL_AT}, first written | Pasted text, first written | Recall@{RECALL_AT}, corrected |",
+        "|---|---:|---:|---:|",
+    ]
+    for result in results:
+        if result.experiment.name not in (CONFIGURED, BM25_ONLY, EMBEDDINGS_ONLY):
+            continue
+        before = [replace(o, case=labels_first_written(o.case, reviews)) for o in result.outcomes]
+        rates = (
+            ranking_metrics(before),
+            ranking_metrics(o for o in before if o.case.variant is Variant.PASTED),
+            ranking_metrics(result.outcomes),
+        )
+        cells = " | ".join(f"{_percent(m.recall)} ({m.hits}/{m.cases})" for m in rates)
+        lines.append(f"| {result.experiment.name} | {cells} |")
+    lines += ["", *(f"- `{review.id}`: {review.reason}" for review in corrected)]
+    return "\n".join(lines).rstrip()
+
+
+def _failures_section(failures: Sequence[Outcome], reviews: Mapping[str, FailureReview]) -> str:
     parts = [f"## Failed questions ({len(failures)})", f"No relevant section in the first {RECALL_AT} chunks."]
     for outcome in failures:
-        rank = outcome.section_rank
+        rank, review = outcome.section_rank, reviews.get(outcome.case.id)
         lines = [
             f"### {outcome.case.id}: {_one_line(outcome.case.question)}",
             "",
             f"{outcome.case.use_case}, {outcome.case.variant.value}. Relevant: "
             + ", ".join(f"`{label}`" for label in outcome.case.relevant)
             + f". First hit: {f'rank {rank}' if rank else f'not in the first {MRR_AT}'}.",
+            "",
+            f"**{review.verdict.value.replace('_', ' ').capitalize()}.** {review.reason}" if review else NOT_REVIEWED,
             "",
         ]
         lines += [
