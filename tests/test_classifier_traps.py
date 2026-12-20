@@ -94,6 +94,10 @@ def test_parser_traps(rules: RuleSet, command: str, expected: RiskLevel) -> None
         ("kubectl describe sc fast", RiskLevel.L0),
         # Flag of unknown arity before the type: both readings are kept, the higher one wins.
         ("kubectl delete --mystery namespace shop", RiskLevel.L3),
+        # The search goes on after the ambiguous word: here it is the flag's value, not the type.
+        ("kubectl delete --mystery foreground namespace shop", RiskLevel.L3),
+        # Known over-escalation: `node` is the pod's name if the flag is boolean, the type if not.
+        ("kubectl delete --mystery pod node", RiskLevel.L3),
         # A variable in the type slot could be anything → fail closed (stays at least L2).
         ("kubectl label $KIND x a=b", RiskLevel.L2),
         # Reads of cluster-scoped resources stay L0.
@@ -183,6 +187,10 @@ def test_dry_run_traps(rules: RuleSet, command: str, expected: RiskLevel) -> Non
         ("kubectl exec web rm -rf /data", RiskLevel.L2),
         ("kubectl exec web --", RiskLevel.L2),
         ("kubectl exec web --dry-run=client -- rm -rf /data", RiskLevel.L2),
+        # The dry run belongs to `exec`, so it never lowers the inner command. `rm` above can't
+        # show it (fail closed is never lowered anyway): these inner commands are fully known.
+        ("kubectl exec web --dry-run=client -- kubectl delete pod x", RiskLevel.L2),
+        ("kubectl exec web --dry-run=client -- kubectl apply -f x.yaml", RiskLevel.L1),
         # For other verbs `--` only ends the flags.
         ("kubectl delete -- namespace shop", RiskLevel.L3),
     ],
