@@ -19,7 +19,7 @@ from typing import Any
 import yaml
 from pydantic import Field, model_validator
 
-from kube_assistant.rules.strict_model import StrictModel
+from kube_assistant.strict_model import StrictModel
 from kube_assistant.yaml_files import load_yaml_model
 
 # A type is an L3 target only if it can be changed. Read-only types (`componentstatuses`, verbs

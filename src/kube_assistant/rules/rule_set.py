@@ -21,8 +21,8 @@ from kube_assistant.rules.cluster_scope import (
     load_catalog,
 )
 from kube_assistant.rules.kubectl_syntax import KUBECTL, PREFIX_OPTIONS
-from kube_assistant.rules.strict_model import StrictModel
 from kube_assistant.schemas.risk import RiskLevel
+from kube_assistant.strict_model import StrictModel
 from kube_assistant.yaml_files import load_yaml_model
 
 # Context key through which `load_rules` tells the models where rules.yaml lives, so a generated

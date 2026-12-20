@@ -161,6 +161,14 @@ def test_a_chunk_id_of_a_merged_section_starts_with_the_first_anchor() -> None:
     assert [p for p in problems if "concept" in p] == ["docs/plan.md:2: concept:tail:0: no such chunk"]
 
 
+def test_a_label_item_of_a_golden_set_must_name_a_known_page() -> None:
+    items = "relevant:\n  - concept#restart-policy\n  - concpet#restart-policy\n"
+    documents = {"docs/plan.md": DOCUMENT, "evals/datasets/golden.yaml": items}
+    assert _problems(documents=documents) == ["evals/datasets/golden.yaml:3: concpet#restart-policy: no such page"]
+    # In prose, `other#x` may be anything.
+    assert _problems(documents={"docs/plan.md": DOCUMENT + items}) == []
+
+
 def test_a_legacy_anchor_is_not_a_label() -> None:
     task = TASK.replace("## Steps\n", '<a id="old-steps" />\n\n## Steps\n')
     documents = {"docs/plan.md": DOCUMENT + "`task#old-steps`\n"}

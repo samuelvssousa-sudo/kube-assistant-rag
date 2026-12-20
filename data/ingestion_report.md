@@ -5,7 +5,7 @@ Recall@5 is bad, to tell a chunking problem from a retrieval one.
 
 - **Source:** kubernetes/website@674d4748c543, documenting Kubernetes v1.38.
 - **Chunking** (`config/chunking.yaml`): max_chars 1500, min_chars 200, overlap_chars 200, split_long_code_blocks false.
-- **Result:** 398 chunks from 13 pages; 7 labels checked in docs/*.md.
+- **Result:** 398 chunks from 13 pages; 289 labels checked in docs/*.md, evals/datasets/*.yaml.
 
 ## Checks passed
 
