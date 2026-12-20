@@ -7,10 +7,11 @@ version: 1
 # Labels (`page#section`) written as examples in these documents must point to a section that
 # exists, and chunk IDs (`page:section:n`) to a chunk that exists: the label check of
 # docs/03-evaluation.md §3, first used here.
-# Step 6: when the golden set exists, add `evals/datasets/*.yaml` here. Not before: a pattern that
-# matches no file is skipped silently.
+# The golden sets are checked the same way: a wrong label stops the build, instead of quietly
+# counting as a retrieval miss. (A pattern that matches no file is skipped silently.)
 label_documents:
   - docs/*.md
+  - evals/datasets/*.yaml
 
 # UC5 (docs/01-escopo.md): the version-mismatch answer needs the gate history on every chunk about
 # pod-level resources, and the task page's minimum version.

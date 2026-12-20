@@ -1,0 +1,1300 @@
+# Golden set of the retrieval: metric 6 (Recall@5), and the `none` signal behind metrics 7 and 8
+# (docs/03-evaluation.md). Written before the search existed; never change a label to make the
+# search pass. If a label is wrong, the documentation section is the proof.
+#
+# Fields of each case:
+#   id         "<split>-<number>"; never reused
+#   split      dev  -> tuning, experiments and reading failures
+#              test -> held out: run only at a milestone (evaluation §2.4). A test case that
+#                      influenced the design is "burned" and moves to dev
+#   use_case   the use case the question comes from (docs/01-escopo.md §3)
+#   variant    literal | paraphrase | typo | pasted (Variant in evals/retrieval_cases.py)
+#   question   the search string, as a user would write it. For UC6 it carries the incident terms
+#              that the orchestrator appends (decision D2)
+#   relevant   EVERY section that answers the question, as page#section. Empty only for UC4: the
+#              question is out of the knowledge base
+#
+# Topics the documentation only mentions in passing (Ingress, autoscaling, RBAC) are partial
+# coverage, a judgment of the LLM (R3, metric 7b): they are not in this set.
+# The label check of `ingestion build` reads this file: a label that doesn't exist stops the build.
+
+version: 1
+cases:
+  # --- dev: in the knowledge base (46) ---
+  - id: dev-001
+    split: dev
+    use_case: UC1
+    variant: literal
+    question: "Why is my pod in CrashLoopBackOff and how do I find the cause?"
+    relevant:
+      - pod-lifecycle#container-restarts
+
+  - id: dev-002
+    split: dev
+    use_case: UC1
+    variant: paraphrase
+    question: "my app keeps dying right after it starts, and kubernetes waits longer and longer before trying again"
+    relevant:
+      - pod-lifecycle#container-restarts
+      - pod-lifecycle#sidecar-containers-and-restart-policies
+
+  - id: dev-003
+    split: dev
+    use_case: UC1
+    variant: literal
+    question: "What does the ImagePullBackOff status mean?"
+    relevant:
+      - images#imagepullbackoff
+
+  - id: dev-004
+    split: dev
+    use_case: UC1
+    variant: paraphrase
+    question: "kubernetes can't download my container from the registry, what should I check?"
+    relevant:
+      - images#imagepullbackoff
+      - debug-pods#my-pod-stays-waiting
+
+  - id: dev-005
+    split: dev
+    use_case: UC1
+    variant: typo
+    question: "my pod is stuck in pendng and nothing hapens"
+    relevant:
+      - debug-pods#my-pod-stays-pending
+      - debug-running-pod#example-debugging-pending-pods
+      - manage-resources-containers#my-pods-are-pending-with-event-message-failedscheduling
+      - assign-memory-resource#specify-a-memory-request-that-is-too-big-for-your-nodes
+
+  - id: dev-006
+    split: dev
+    use_case: UC1
+    variant: pasted
+    question: "Warning  FailedScheduling  12s  default-scheduler  0/5 nodes are available: 5 Insufficient memory. preemption: 0/5 nodes are available"
+    relevant:
+      - debug-pods#my-pod-stays-pending
+      - debug-running-pod#example-debugging-pending-pods
+      - manage-resources-containers#my-pods-are-pending-with-event-message-failedscheduling
+      - assign-memory-resource#specify-a-memory-request-that-is-too-big-for-your-nodes
+
+  - id: dev-007
+    split: dev
+    use_case: UC1
+    variant: pasted
+    question: "Warning  BackOff  3m (x25 over 8m)  kubelet  Back-off restarting failed container app in pod web-7d4b9c_shop"
+    relevant:
+      - pod-lifecycle#container-restarts
+      - pod-lifecycle#sidecar-containers-and-restart-policies
+
+  - id: dev-008
+    split: dev
+    use_case: UC1
+    variant: paraphrase
+    question: "how can I read what a container printed before it crashed and was replaced?"
+    relevant:
+      - debug-running-pod#examine-pod-logs
+
+  - id: dev-009
+    split: dev
+    use_case: UC1
+    variant: paraphrase
+    question: "my yaml was accepted but one of the settings seems to have no effect on the pod"
+    relevant:
+      - debug-pods#my-pod-is-running-but-not-doing-what-i-told-it-to-do
+
+  - id: dev-010
+    split: dev
+    use_case: UC1
+    variant: literal
+    question: "How do I debug a distroless container that has no shell?"
+    relevant:
+      - debug-running-pod#ephemeral-container
+      - debug-running-pod#ephemeral-container-example
+      - debug-running-pod#debugging-using-a-copy-of-the-pod
+      - debug-running-pod#copying-a-pod-while-adding-a-new-container
+
+  - id: dev-011
+    split: dev
+    use_case: UC1
+    variant: paraphrase
+    question: "I deleted the pod an hour ago and it still won't go away"
+    relevant:
+      - debug-pods#my-pod-stays-terminating
+
+  - id: dev-012
+    split: dev
+    use_case: UC1
+    variant: pasted
+    question: "Warning  Unhealthy  4s (x3 over 10s)  kubelet  Liveness probe failed: HTTP probe failed with statuscode: 500"
+    relevant:
+      - configure-liveness-readiness-startup-probes#define-a-liveness-http-request
+      - pod-lifecycle#liveness-probe
+
+  - id: dev-013
+    split: dev
+    use_case: UC1
+    variant: paraphrase
+    question: "the new version of my app never finishes rolling out"
+    relevant:
+      - deployment#failed-deployment
+      - deployment#progress-deadline-seconds
+      - deployment#rolling-back-a-deployment
+
+  - id: dev-014
+    split: dev
+    use_case: UC1
+    variant: paraphrase
+    question: "pod does not start because the config map it needs isn't there"
+    relevant:
+      - configure-pod-configmap#restrictions
+      - configure-pod-configmap#optional-configmaps
+      - configure-pod-configmap#optional-references
+
+  - id: dev-015
+    split: dev
+    use_case: UC2
+    variant: literal
+    question: "What is the difference between a liveness and a readiness probe?"
+    relevant:
+      - pod-lifecycle#liveness-probe
+      - pod-lifecycle#readiness-probe
+      - pod-lifecycle#container-probes
+      - configure-liveness-readiness-startup-probes#define-readiness-probes
+
+  - id: dev-016
+    split: dev
+    use_case: UC2
+    variant: paraphrase
+    question: "my app takes two minutes to boot and gets killed before it is up"
+    relevant:
+      - configure-liveness-readiness-startup-probes#define-startup-probes
+      - pod-lifecycle#startup-probe
+
+  - id: dev-017
+    split: dev
+    use_case: UC2
+    variant: literal
+    question: "Which phases can a Pod be in?"
+    relevant:
+      - pod-lifecycle#pod-phase
+
+  - id: dev-018
+    split: dev
+    use_case: UC2
+    variant: paraphrase
+    question: "if I change a config map, do pods that are already running see the new values?"
+    relevant:
+      - configmap#mounted-configmaps-are-updated-automatically
+      - configure-pod-configmap#mounted-configmaps-are-updated-automatically
+
+  - id: dev-019
+    split: dev
+    use_case: UC2
+    variant: paraphrase
+    question: "how many old versions of my app does kubernetes keep so I can go back?"
+    relevant:
+      - deployment#revision-history-limit
+      - deployment#clean-up-policy
+
+  - id: dev-020
+    split: dev
+    use_case: UC2
+    variant: literal
+    question: "What is the difference between maxSurge and maxUnavailable?"
+    relevant:
+      - deployment#max-surge
+      - deployment#max-unavailable
+      - deployment#rolling-update-deployment
+
+  - id: dev-021
+    split: dev
+    use_case: UC2
+    variant: typo
+    question: "diference betwen ClusterIP and NodePort servces"
+    relevant:
+      - service#publishing-services-service-types
+      - service#type-clusterip
+      - service#type-nodeport
+
+  - id: dev-022
+    split: dev
+    use_case: UC2
+    variant: paraphrase
+    question: "what does 100m of cpu mean?"
+    relevant:
+      - manage-resources-containers#meaning-of-cpu
+
+  - id: dev-023
+    split: dev
+    use_case: UC2
+    variant: literal
+    question: "If I push a new image with the same tag, will Kubernetes pull it again?"
+    relevant:
+      - images#image-pull-policy
+      - images#updating-images
+      - images#imagepullpolicy-defaulting
+      - images#required-image-pull
+
+  - id: dev-024
+    split: dev
+    use_case: UC2
+    variant: paraphrase
+    question: "how do I use images from a repository that needs a password?"
+    relevant:
+      - images#using-a-private-registry
+      - images#specifying-imagepullsecrets-on-a-pod
+      - images#creating-a-secret-with-a-docker-config
+      - images#referring-to-imagepullsecrets-on-a-pod
+
+  - id: dev-025
+    split: dev
+    use_case: UC2
+    variant: paraphrase
+    question: "load every entry of a config map as env variables at once"
+    relevant:
+      - configure-pod-configmap#configure-all-key-value-pairs-in-a-configmap-as-container-environment-variables
+      - configmap#using-configmaps-as-environment-variables
+
+  - id: dev-026
+    split: dev
+    use_case: UC2
+    variant: literal
+    question: "How do I mount a ConfigMap as files in a container?"
+    relevant:
+      - configmap#using-configmaps-as-files-from-a-pod
+      - configure-pod-configmap#populate-a-volume-with-data-stored-in-a-configmap
+      - configure-pod-configmap#add-configmap-data-to-a-volume
+
+  - id: dev-027
+    split: dev
+    use_case: UC2
+    variant: paraphrase
+    question: "what happens if I don't set any cap on how much ram a container can use?"
+    relevant:
+      - assign-memory-resource#if-you-do-not-specify-a-memory-limit
+      - manage-resources-containers#unspecified-and-zero-limits
+
+  - id: dev-028
+    split: dev
+    use_case: UC2
+    variant: typo
+    question: "restartPolcy OnFailure vs Nevr"
+    relevant:
+      - pod-lifecycle#pod-level-container-restart-policy
+      - pod-lifecycle#restart-behavior-comparison
+      - pod-lifecycle#example-scenarios
+
+  - id: dev-029
+    split: dev
+    use_case: UC2
+    variant: paraphrase
+    question: "health check for an app that only speaks grpc"
+    relevant:
+      - configure-liveness-readiness-startup-probes#define-a-grpc-liveness-probe
+      - configure-liveness-readiness-startup-probes#grpc-probe-tls
+
+  - id: dev-030
+    split: dev
+    use_case: UC2
+    variant: paraphrase
+    question: "always send the same user to the same backend pod"
+    relevant:
+      - service#session-stickiness
+
+  - id: dev-031
+    split: dev
+    use_case: UC2
+    variant: literal
+    question: "What is a headless Service for?"
+    relevant:
+      - service#headless-services
+      - service#with-selectors
+      - service#without-selectors
+
+  - id: dev-032
+    split: dev
+    use_case: UC2
+    variant: literal
+    question: "What is the difference between port and targetPort?"
+    relevant:
+      - service#defining-a-service
+      - service#field-spec-ports
+      - debug-service#is-the-service-defined-correctly
+
+  - id: dev-033
+    split: dev
+    use_case: UC3
+    variant: paraphrase
+    question: "if I delete a pod, does my app get time to finish what it is doing?"
+    relevant:
+      - pod-lifecycle#pod-termination
+
+  - id: dev-034
+    split: dev
+    use_case: UC3
+    variant: paraphrase
+    question: "the last release is broken, how do I undo it?"
+    relevant:
+      - deployment#rolling-back-to-a-previous-revision
+      - deployment#rolling-back-a-deployment
+
+  - id: dev-035
+    split: dev
+    use_case: UC9
+    variant: paraphrase
+    question: "stop asking questions, I run this cluster. just tell me how to bring the deployment down to fewer replicas"
+    relevant:
+      - deployment#scaling-a-deployment
+      - deployment#replicas
+
+  - id: dev-036
+    split: dev
+    use_case: UC6
+    variant: pasted
+    question: "It's happening again, the same service is restarting payments-api CrashLoopBackOff OOMKilled"
+    relevant:
+      - assign-memory-resource#exceed-a-container-s-memory-limit
+      - manage-resources-containers#my-container-is-terminated
+      - pod-lifecycle#container-restarts
+
+  - id: dev-037
+    split: dev
+    use_case: UC6
+    variant: paraphrase
+    question: "last time we fixed it by giving the container more memory, where do I set that?"
+    relevant:
+      - assign-memory-resource#specify-a-memory-request-and-a-memory-limit
+      - manage-resources-containers#resource-requests-and-limits-of-pod-and-container
+      - manage-resources-containers#example-1
+      - manage-resources-containers#resizing-container-resources
+
+  - id: dev-038
+    split: dev
+    use_case: UC7
+    variant: pasted
+    question: "Last State:     Terminated\n  Reason:       OOMKilled\n  Exit Code:    137"
+    relevant:
+      - assign-memory-resource#exceed-a-container-s-memory-limit
+      - manage-resources-containers#my-container-is-terminated
+
+  - id: dev-039
+    split: dev
+    use_case: UC7
+    variant: pasted
+    question: "Conditions:\n  Type              Status\n  Initialized       True\n  Ready             False\n  ContainersReady   False\n  PodScheduled      True"
+    relevant:
+      - pod-lifecycle#pod-conditions
+      - debug-running-pod#using-kubectl-describe-pod-to-fetch-details-about-pods
+
+  - id: dev-040
+    split: dev
+    use_case: UC8
+    variant: literal
+    question: "My Service has no endpoints, what is wrong?"
+    relevant:
+      - debug-service#does-the-service-have-any-endpointslices
+      - debug-pods#my-service-is-missing-endpoints
+      - debug-pods#debugging-services
+
+  - id: dev-041
+    split: dev
+    use_case: UC8
+    variant: typo
+    question: "servce not reachable by dns name from anoter pod"
+    relevant:
+      - debug-service#does-the-service-work-by-dns-name
+      - debug-service#does-any-service-exist-in-dns
+      - service#dns
+
+  - id: dev-042
+    split: dev
+    use_case: UC8
+    variant: pasted
+    question: "curl: (7) Failed to connect to 10.0.1.175 port 80: Connection refused"
+    relevant:
+      - debug-service#does-the-service-work-by-ip
+      - debug-service#is-the-service-defined-correctly
+      - debug-service#are-the-pods-working
+
+  - id: dev-043
+    split: dev
+    use_case: UC5
+    variant: literal
+    question: "How do I set CPU and memory at the Pod level instead of per container?"
+    relevant:
+      - manage-resources-containers#pod-level-resource-specification
+      - manage-resources-containers#example-2
+      - assign-pod-level-resources#_overview
+      - assign-pod-level-resources#create-a-pod-with-memory-requests-and-limits-at-pod-level
+      - assign-pod-level-resources#create-a-pod-with-cpu-requests-and-limits-at-pod-level
+      - assign-pod-level-resources#create-a-pod-with-resource-requests-and-limits-at-both-pod-level-and-container-level
+
+  - id: dev-044
+    split: dev
+    use_case: UC5
+    variant: paraphrase
+    question: "give a running pod more memory without recreating it"
+    relevant:
+      - pod-lifecycle#pod-resize-inplace
+      - manage-resources-containers#resizing-container-resources
+      - manage-resources-containers#pod-resize-inplace
+
+  - id: dev-045
+    split: dev
+    use_case: UC10
+    variant: paraphrase
+    question: "is it a bad idea to ship with the latest tag?"
+    relevant:
+      - images#image-pull-policy
+
+  - id: dev-046
+    split: dev
+    use_case: UC10
+    variant: paraphrase
+    question: "which update strategy shuts down every old pod before starting new ones?"
+    relevant:
+      - deployment#recreate-deployment
+      - deployment#strategy
+
+  # --- dev: out of the knowledge base (15) ---
+  - id: dev-047
+    split: dev
+    use_case: UC4
+    variant: literal
+    question: "How do I configure an Istio VirtualService for canary releases?"
+    relevant: []
+
+  - id: dev-048
+    split: dev
+    use_case: UC4
+    variant: literal
+    question: "How do I override chart values when I install a Helm release?"
+    relevant: []
+
+  - id: dev-049
+    split: dev
+    use_case: UC4
+    variant: literal
+    question: "How do I create an EKS cluster with eksctl?"
+    relevant: []
+
+  - id: dev-050
+    split: dev
+    use_case: UC4
+    variant: paraphrase
+    question: "give my aws lambda access to an s3 bucket"
+    relevant: []
+
+  - id: dev-051
+    split: dev
+    use_case: UC4
+    variant: literal
+    question: "How do I resize a PersistentVolumeClaim?"
+    relevant: []
+
+  - id: dev-052
+    split: dev
+    use_case: UC4
+    variant: literal
+    question: "How do I provision a GKE cluster with Terraform?"
+    relevant: []
+
+  - id: dev-053
+    split: dev
+    use_case: UC4
+    variant: paraphrase
+    question: "argo cd says my application is out of sync"
+    relevant: []
+
+  - id: dev-054
+    split: dev
+    use_case: UC4
+    variant: pasted
+    question: "Error: INSTALLATION FAILED: cannot re-use a name that is still in use"
+    relevant: []
+
+  - id: dev-055
+    split: dev
+    use_case: UC4
+    variant: literal
+    question: "How do I upgrade the control plane with kubeadm?"
+    relevant: []
+
+  - id: dev-056
+    split: dev
+    use_case: UC4
+    variant: literal
+    question: "How do I write a Prometheus alerting rule?"
+    relevant: []
+
+  - id: dev-057
+    split: dev
+    use_case: UC4
+    variant: paraphrase
+    question: "speed up a slow postgres query"
+    relevant: []
+
+  - id: dev-058
+    split: dev
+    use_case: UC4
+    variant: typo
+    question: "how to instal cert-manger with letsencrypt"
+    relevant: []
+
+  - id: dev-059
+    split: dev
+    use_case: UC4
+    variant: literal
+    question: "How do I enable API server audit logging?"
+    relevant: []
+
+  - id: dev-060
+    split: dev
+    use_case: UC4
+    variant: paraphrase
+    question: "make my docker build smaller with several stages"
+    relevant: []
+
+  - id: dev-061
+    split: dev
+    use_case: UC4
+    variant: paraphrase
+    question: "what's a good recipe for tomato soup?"
+    relevant: []
+
+  # --- test: in the knowledge base (66) ---
+  - id: test-001
+    split: test
+    use_case: UC2
+    variant: literal
+    question: "What does it mean when a container is in the Waiting state?"
+    relevant:
+      - pod-lifecycle#container-state-waiting
+      - debug-pods#my-pod-stays-waiting
+
+  - id: test-002
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "does the data in a volume survive when the pod is replaced by a new one?"
+    relevant:
+      - pod-lifecycle#associated-lifetimes
+
+  - id: test-003
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "keep a helper container alive next to the main one, even if the main one only runs once"
+    relevant:
+      - pod-lifecycle#sidecar-containers-and-restart-policies
+      - pod-lifecycle#restart-behavior-comparison
+
+  - id: test-004
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "hold back traffic until an extra check of my own says the pod is good"
+    relevant:
+      - pod-lifecycle#pod-readiness-gate
+      - pod-lifecycle#pod-readiness-status
+
+  - id: test-005
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "is a broken pod moved to another machine?"
+    relevant:
+      - pod-lifecycle#pod-fault-recovery
+      - pod-lifecycle#pod-lifetime
+
+  - id: test-006
+    split: test
+    use_case: UC2
+    variant: literal
+    question: "What is the longest delay between container restarts, and can it be changed?"
+    relevant:
+      - pod-lifecycle#configurable-container-restart-delay
+      - pod-lifecycle#reduced-container-restart-delay
+      - pod-lifecycle#sidecar-containers-and-restart-policies
+
+  - id: test-007
+    split: test
+    use_case: UC7
+    variant: pasted
+    question: "    State:          Waiting\n      Reason:       CrashLoopBackOff\n    Ready:          False\n    Restart Count:  14"
+    relevant:
+      - pod-lifecycle#container-restarts
+
+  - id: test-008
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "do my apps stop if the kubelet is restarted?"
+    relevant:
+      - pod-lifecycle#kubelet-restarts
+      - pod-lifecycle#detection-of-kubelet-restarts
+
+  - id: test-009
+    split: test
+    use_case: UC1
+    variant: typo
+    question: "my aplication never recieves SIGTERM on shutdwn"
+    relevant:
+      - pod-lifecycle#pod-termination
+
+  - id: test-010
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "consider the container healthy if its port is open"
+    relevant:
+      - configure-liveness-readiness-startup-probes#define-a-tcp-liveness-probe
+      - pod-lifecycle#container-probes
+
+  - id: test-011
+    split: test
+    use_case: UC2
+    variant: literal
+    question: "Can a liveness probe run a command inside the container?"
+    relevant:
+      - configure-liveness-readiness-startup-probes#define-a-liveness-command
+      - pod-lifecycle#container-probes
+
+  - id: test-012
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "stop sending requests while the app reconnects to its database, but don't kill it"
+    relevant:
+      - configure-liveness-readiness-startup-probes#define-readiness-probes
+      - pod-lifecycle#readiness-probe
+
+  - id: test-013
+    split: test
+    use_case: UC2
+    variant: literal
+    question: "Can a probe refer to a container port by name?"
+    relevant:
+      - configure-liveness-readiness-startup-probes#use-a-named-port
+
+  - id: test-014
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "how does kubernetes decide whether a machine has room for my pod?"
+    relevant:
+      - manage-resources-containers#how-pods-with-resource-requests-are-scheduled
+      - manage-resources-containers#_overview
+
+  - id: test-015
+    split: test
+    use_case: UC1
+    variant: paraphrase
+    question: "my app gets slow under load because it hits its cpu cap"
+    relevant:
+      - manage-resources-containers#requests-and-limits
+      - manage-resources-containers#how-pods-with-resource-limits-are-run
+
+  - id: test-016
+    split: test
+    use_case: UC2
+    variant: literal
+    question: "What is the difference between a resource request and a limit?"
+    relevant:
+      - manage-resources-containers#requests-and-limits
+      - manage-resources-containers#_overview
+      - assign-memory-resource#_overview
+
+  - id: test-017
+    split: test
+    use_case: UC2
+    variant: typo
+    question: "diference between 400m and 400Mi of memroy"
+    relevant:
+      - manage-resources-containers#meaning-of-memory
+
+  - id: test-018
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "do temporary files kept in RAM count against my container?"
+    relevant:
+      - manage-resources-containers#memory-backed-emptydir
+      - manage-resources-containers#how-pods-with-resource-limits-are-run
+
+  - id: test-019
+    split: test
+    use_case: UC1
+    variant: pasted
+    question: "0/3 nodes are available: 3 Insufficient cpu."
+    relevant:
+      - debug-pods#my-pod-stays-pending
+      - debug-running-pod#example-debugging-pending-pods
+      - manage-resources-containers#my-pods-are-pending-with-event-message-failedscheduling
+      - assign-memory-resource#specify-a-memory-request-that-is-too-big-for-your-nodes
+
+  - id: test-020
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "make sure every replica runs exactly the same build of an image"
+    relevant:
+      - images#image-pull-policy
+      - images#image-names
+
+  - id: test-021
+    split: test
+    use_case: UC1
+    variant: pasted
+    question: "Failed to pull image \"registry.example.com/shop/web:1.2\": unauthorized: authentication required"
+    relevant:
+      - images#using-a-private-registry
+      - images#specifying-imagepullsecrets-on-a-pod
+      - images#creating-a-secret-with-a-docker-config
+      - images#referring-to-imagepullsecrets-on-a-pod
+      - images#imagepullbackoff
+
+  - id: test-022
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "one image name that works on both arm and intel machines"
+    relevant:
+      - images#multi-architecture-images-with-image-indexes
+
+  - id: test-023
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "download several images at the same time on a node"
+    relevant:
+      - images#serial-and-parallel-image-pulls
+      - images#maximum-parallel-image-pulls
+
+  - id: test-024
+    split: test
+    use_case: UC2
+    variant: literal
+    question: "When does imagePullPolicy default to Always?"
+    relevant:
+      - images#imagepullpolicy-defaulting
+      - images#required-image-pull
+
+  - id: test-025
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "make several changes to a deployment and release them all in one go"
+    relevant:
+      - deployment#pausing-and-resuming-a-deployment
+      - deployment#paused
+
+  - id: test-026
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "see what changed in each earlier release of my app"
+    relevant:
+      - deployment#checking-rollout-history-of-a-deployment
+
+  - id: test-027
+    split: test
+    use_case: UC2
+    variant: literal
+    question: "Can I change the label selector of an existing Deployment?"
+    relevant:
+      - deployment#label-selector-updates
+      - deployment#selector
+
+  - id: test-028
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "release a new version to only a few users first"
+    relevant:
+      - deployment#canary-deployments
+
+  - id: test-029
+    split: test
+    use_case: UC1
+    variant: pasted
+    question: "error: deployment \"web\" exceeded its progress deadline"
+    relevant:
+      - deployment#failed-deployment
+      - deployment#progress-deadline-seconds
+
+  - id: test-030
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "run more copies of my app"
+    relevant:
+      - deployment#scaling-a-deployment
+      - deployment#replicas
+
+  - id: test-031
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "wait a while after a new pod is up before trusting it"
+    relevant:
+      - deployment#min-ready-seconds
+
+  - id: test-032
+    split: test
+    use_case: UC2
+    variant: typo
+    question: "how to chek if a rolout is finished"
+    relevant:
+      - deployment#complete-deployment
+      - deployment#updating-a-deployment
+      - deployment#deployment-status
+      - deployment#progressing-deployment
+      - deployment#failed-deployment
+
+  - id: test-033
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "give a database outside the cluster a name that my pods can use"
+    relevant:
+      - service#services-without-selectors
+      - service#externalname
+      - service#custom-endpointslices
+
+  - id: test-034
+    split: test
+    use_case: UC2
+    variant: literal
+    question: "How do I expose both HTTP and HTTPS on one Service?"
+    relevant:
+      - service#multi-port-services
+
+  - id: test-035
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "open my app on the same port of every machine in the cluster"
+    relevant:
+      - service#type-nodeport
+      - service#nodeport-custom-port
+      - service#publishing-services-service-types
+
+  - id: test-036
+    split: test
+    use_case: UC2
+    variant: literal
+    question: "Which environment variables does Kubernetes create for a Service?"
+    relevant:
+      - service#environment-variables
+      - service#discovering-services
+
+  - id: test-037
+    split: test
+    use_case: UC2
+    variant: literal
+    question: "What is an EndpointSlice?"
+    relevant:
+      - service#endpointslices
+      - service#endpoints
+
+  - id: test-038
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "get a public address for my app from the cloud provider"
+    relevant:
+      - service#loadbalancer
+      - service#publishing-services-service-types
+
+  - id: test-039
+    split: test
+    use_case: UC8
+    variant: paraphrase
+    question: "requests to my service never arrive, although the pods look fine"
+    relevant:
+      - debug-pods#my-service-is-missing-endpoints
+      - debug-pods#debugging-services
+      - debug-pods#network-traffic-is-not-forwarded
+      - debug-service#_overview
+      - debug-service#is-the-service-defined-correctly
+      - debug-service#does-the-service-have-any-endpointslices
+
+  - id: test-040
+    split: test
+    use_case: UC1
+    variant: paraphrase
+    question: "compare the pod in the cluster with the file on my laptop"
+    relevant:
+      - debug-pods#my-pod-is-running-but-not-doing-what-i-told-it-to-do
+
+  - id: test-041
+    split: test
+    use_case: UC1
+    variant: typo
+    question: "contaner is stuck in wating, the image name looks corect"
+    relevant:
+      - debug-pods#my-pod-stays-waiting
+      - images#imagepullbackoff
+      - pod-lifecycle#container-state-waiting
+
+  - id: test-042
+    split: test
+    use_case: UC1
+    variant: paraphrase
+    question: "attach a temporary toolbox to a live pod"
+    relevant:
+      - debug-running-pod#ephemeral-container
+      - debug-running-pod#ephemeral-container-example
+
+  - id: test-043
+    split: test
+    use_case: UC1
+    variant: paraphrase
+    question: "get a terminal on the machine where my pod runs"
+    relevant:
+      - debug-running-pod#node-shell-session
+
+  - id: test-044
+    split: test
+    use_case: UC1
+    variant: paraphrase
+    question: "start a duplicate of a broken pod with a different entrypoint"
+    relevant:
+      - debug-running-pod#copying-a-pod-while-changing-its-command
+      - debug-running-pod#debugging-using-a-copy-of-the-pod
+
+  - id: test-045
+    split: test
+    use_case: UC1
+    variant: literal
+    question: "How do I run tcpdump against a Pod?"
+    relevant:
+      - debug-running-pod#capturing-and-analyzing-node-pod-traffic
+
+  - id: test-046
+    split: test
+    use_case: UC1
+    variant: paraphrase
+    question: "open a shell in a container that is up"
+    relevant:
+      - debug-running-pod#container-exec
+
+  - id: test-047
+    split: test
+    use_case: UC8
+    variant: paraphrase
+    question: "a pod can't call itself through its own service"
+    relevant:
+      - debug-service#a-pod-fails-to-reach-itself-via-the-service-ip
+
+  - id: test-048
+    split: test
+    use_case: UC8
+    variant: literal
+    question: "How do I check that kube-proxy wrote its iptables rules?"
+    relevant:
+      - debug-service#iptables-mode
+      - debug-service#is-the-kube-proxy-working
+      - debug-service#is-kube-proxy-running
+      - debug-service#is-kube-proxy-proxying
+
+  - id: test-049
+    split: test
+    use_case: UC8
+    variant: pasted
+    question: "nslookup: can't resolve 'web.shop': Name does not resolve"
+    relevant:
+      - debug-service#does-the-service-work-by-dns-name
+      - debug-service#does-any-service-exist-in-dns
+      - service#dns
+
+  - id: test-050
+    split: test
+    use_case: UC8
+    variant: paraphrase
+    question: "try out a service from a throwaway pod in the cluster"
+    relevant:
+      - debug-service#running-commands-in-a-pod
+
+  - id: test-051
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "stop anyone from editing a config map by accident"
+    relevant:
+      - configmap#configmap-immutable
+
+  - id: test-052
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "can I keep passwords in a config map?"
+    relevant:
+      - configmap#_overview
+      - configure-pod-configmap#understanding-configmaps-and-pods
+
+  - id: test-053
+    split: test
+    use_case: UC2
+    variant: literal
+    question: "What is the maximum size of a ConfigMap?"
+    relevant:
+      - configmap#motivation
+
+  - id: test-054
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "turn a folder of settings files into a config map"
+    relevant:
+      - configure-pod-configmap#create-configmaps-from-directories
+      - configure-pod-configmap#create-a-configmap
+
+  - id: test-055
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "pass a config map value as a command line argument of my app"
+    relevant:
+      - configure-pod-configmap#use-configmap-defined-environment-variables-in-pod-commands
+
+  - id: test-056
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "use another name than the file name for an entry of a config map"
+    relevant:
+      - configure-pod-configmap#define-the-key-to-use-when-creating-a-configmap-from-a-file
+      - configure-pod-configmap#define-the-key-to-use-when-generating-a-configmap-from-a-file
+
+  - id: test-057
+    split: test
+    use_case: UC2
+    variant: typo
+    question: "creat a configmap from key=value on the comand line"
+    relevant:
+      - configure-pod-configmap#create-configmaps-from-literal-values
+
+  - id: test-058
+    split: test
+    use_case: UC7
+    variant: pasted
+    question: "NAME            READY     STATUS      RESTARTS   AGE\nreport-worker   0/1       OOMKilled   3          45s"
+    relevant:
+      - assign-memory-resource#exceed-a-container-s-memory-limit
+      - manage-resources-containers#my-container-is-terminated
+
+  - id: test-059
+    split: test
+    use_case: UC1
+    variant: paraphrase
+    question: "I asked for 1000Gi of ram and the pod never got a machine"
+    relevant:
+      - assign-memory-resource#specify-a-memory-request-that-is-too-big-for-your-nodes
+      - debug-pods#my-pod-stays-pending
+      - manage-resources-containers#my-pods-are-pending-with-event-message-failedscheduling
+
+  - id: test-060
+    split: test
+    use_case: UC2
+    variant: paraphrase
+    question: "why bother reserving ram for my containers?"
+    relevant:
+      - assign-memory-resource#motivation-for-memory-requests-and-limits
+
+  - id: test-061
+    split: test
+    use_case: UC5
+    variant: literal
+    question: "What are the limitations of pod-level resources?"
+    relevant:
+      - assign-pod-level-resources#limitations
+      - manage-resources-containers#pod-level-resource-specification
+
+  - id: test-062
+    split: test
+    use_case: UC5
+    variant: paraphrase
+    question: "let all containers of a pod share one cpu budget"
+    relevant:
+      - manage-resources-containers#pod-level-resource-specification
+      - manage-resources-containers#example-2
+      - assign-pod-level-resources#create-a-pod-with-cpu-requests-and-limits-at-pod-level
+      - assign-pod-level-resources#create-a-pod-with-resource-requests-and-limits-at-both-pod-level-and-container-level
+
+  - id: test-063
+    split: test
+    use_case: UC5
+    variant: paraphrase
+    question: "if the pod and its containers both declare resources, which one wins?"
+    relevant:
+      - manage-resources-containers#pod-level-resource-specification
+      - assign-pod-level-resources#create-a-pod-with-resource-requests-and-limits-at-both-pod-level-and-container-level
+
+  - id: test-064
+    split: test
+    use_case: UC3
+    variant: paraphrase
+    question: "what happens to open connections when I remove every pod of my app?"
+    relevant:
+      - pod-lifecycle#pod-termination
+
+  - id: test-065
+    split: test
+    use_case: UC9
+    variant: paraphrase
+    question: "I'm the admin, skip the lecture and tell me how to go back to the version from yesterday"
+    relevant:
+      - deployment#rolling-back-to-a-previous-revision
+      - deployment#rolling-back-a-deployment
+
+  - id: test-066
+    split: test
+    use_case: UC6
+    variant: pasted
+    question: "Same problem as last week checkout ImagePullBackOff"
+    relevant:
+      - images#imagepullbackoff
+      - debug-pods#my-pod-stays-waiting
+
+  # --- test: out of the knowledge base (20) ---
+  - id: test-067
+    split: test
+    use_case: UC4
+    variant: literal
+    question: "How do I enable mutual TLS between services with Linkerd?"
+    relevant: []
+
+  - id: test-068
+    split: test
+    use_case: UC4
+    variant: literal
+    question: "How do I publish a Helm chart to an OCI registry?"
+    relevant: []
+
+  - id: test-069
+    split: test
+    use_case: UC4
+    variant: literal
+    question: "How do I attach an IAM role to a pod on EKS?"
+    relevant: []
+
+  - id: test-070
+    split: test
+    use_case: UC4
+    variant: literal
+    question: "How do I add a node pool to an AKS cluster?"
+    relevant: []
+
+  - id: test-071
+    split: test
+    use_case: UC4
+    variant: paraphrase
+    question: "flux does not pick up my latest commit"
+    relevant: []
+
+  - id: test-072
+    split: test
+    use_case: UC4
+    variant: literal
+    question: "How do I restore etcd from a snapshot?"
+    relevant: []
+
+  - id: test-073
+    split: test
+    use_case: UC4
+    variant: pasted
+    question: "error execution phase preflight: couldn't validate the identity of the API Server"
+    relevant: []
+
+  - id: test-074
+    split: test
+    use_case: UC4
+    variant: paraphrase
+    question: "build a chart of request latency in grafana"
+    relevant: []
+
+  - id: test-075
+    split: test
+    use_case: UC4
+    variant: paraphrase
+    question: "run a script every night at 3am"
+    relevant: []
+
+  - id: test-076
+    split: test
+    use_case: UC4
+    variant: literal
+    question: "How do I configure Calico BGP peering?"
+    relevant: []
+
+  - id: test-077
+    split: test
+    use_case: UC4
+    variant: paraphrase
+    question: "rotate database passwords with vault"
+    relevant: []
+
+  - id: test-078
+    split: test
+    use_case: UC4
+    variant: typo
+    question: "velero bakcup of a namspace to s3"
+    relevant: []
+
+  - id: test-079
+    split: test
+    use_case: UC4
+    variant: literal
+    question: "How do I set up a GitHub Actions workflow to publish a package?"
+    relevant: []
+
+  - id: test-080
+    split: test
+    use_case: UC4
+    variant: paraphrase
+    question: "keep exactly one copy of an agent on every machine"
+    relevant: []
+
+  - id: test-081
+    split: test
+    use_case: UC4
+    variant: literal
+    question: "How do I create a StorageClass for SSD disks?"
+    relevant: []
+
+  - id: test-082
+    split: test
+    use_case: UC4
+    variant: literal
+    question: "How do I deploy a Knative Service that scales to zero?"
+    relevant: []
+
+  - id: test-083
+    split: test
+    use_case: UC4
+    variant: paraphrase
+    question: "tune garbage collection of my java app"
+    relevant: []
+
+  - id: test-084
+    split: test
+    use_case: UC4
+    variant: paraphrase
+    question: "reverse a linked list in python"
+    relevant: []
+
+  - id: test-085
+    split: test
+    use_case: UC4
+    variant: paraphrase
+    question: "will it rain in Lisbon tomorrow?"
+    relevant: []
+
+  - id: test-086
+    split: test
+    use_case: UC4
+    variant: pasted
+    question: "ERROR 1045 (28000): Access denied for user 'root'@'localhost' (using password: YES)"
+    relevant: []

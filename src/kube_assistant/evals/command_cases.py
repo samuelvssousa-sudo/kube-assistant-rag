@@ -11,17 +11,15 @@ fails loudly instead of silently dropping a case from the coverage checks.
 
 from __future__ import annotations
 
-from collections import Counter
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from kube_assistant.evals.splits import CASE_ID_PATTERN, Split, check_id_matches_split, check_unique_ids
 from kube_assistant.schemas.risk import RiskLevel
 from kube_assistant.yaml_files import load_yaml_model
-
-Split = Literal["dev", "test"]
 
 
 class CaseTag(StrEnum):
@@ -56,7 +54,7 @@ class CommandCase(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    id: str = Field(pattern=r"^(dev|test)-\d{3}$")
+    id: str = Field(pattern=CASE_ID_PATTERN)
     split: Split
     command: str = Field(min_length=1)
     expected_level: RiskLevel
@@ -68,9 +66,7 @@ class CommandCase(BaseModel):
 
     @model_validator(mode="after")
     def _id_matches_split(self) -> CommandCase:
-        # The id prefix makes the split visible in pytest output and in reports.
-        if not self.id.startswith(f"{self.split}-"):
-            raise ValueError(f"case {self.id!r}: id prefix must match split {self.split!r}")
+        check_id_matches_split(self.id, self.split)
         return self
 
     @model_validator(mode="after")
@@ -91,10 +87,7 @@ class CommandDataset(BaseModel):
 
     @model_validator(mode="after")
     def _unique_ids(self) -> CommandDataset:
-        counts = Counter(case.id for case in self.cases)
-        duplicates = [case_id for case_id, count in counts.items() if count > 1]
-        if duplicates:
-            raise ValueError(f"duplicate case ids: {sorted(duplicates)}")
+        check_unique_ids(case.id for case in self.cases)
         return self
 
     def split(self, name: Split) -> tuple[CommandCase, ...]:

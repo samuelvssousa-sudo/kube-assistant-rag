@@ -10,6 +10,9 @@ heading anchor (or `_overview`). A legacy `<a id>` anchor is not a label. A chun
 example (`pod-lifecycle:restart-policy:0`) must be an existing chunk ID: its anchor existing is not
 enough, the part number may be past the last part, or the section may be merged into a chunk whose
 ID starts with another anchor.
+
+In a YAML document (a golden set), a list item written as a label must name a known page too: in
+prose `other#x` may be anything, in a list of labels it is a typo that would count as a miss.
 """
 
 from __future__ import annotations
@@ -101,6 +104,19 @@ def find_labels(document: str, text: str, slugs: set[str]) -> list[Label]:
 
 def document_labels(documents: Mapping[str, str], slugs: set[str]) -> list[Label]:
     return [label for name, text in documents.items() for label in find_labels(name, text, slugs)]
+
+
+_LABEL_ITEM = re.compile(r"^\s*-\s+(?P<page>[A-Za-z0-9-]+)#(?P<anchor>\S+)\s*$")
+
+
+def labels_of_unknown_pages(documents: Mapping[str, str], slugs: set[str]) -> list[str]:
+    """`where: label` of every label item of a YAML document whose page doesn't exist."""
+    return [
+        f"{name}:{number}: {match['page']}#{match['anchor']}"
+        for name, text in documents.items() if name.endswith((".yaml", ".yml"))
+        for number, line in enumerate(text.splitlines(), start=1)
+        if (match := _LABEL_ITEM.match(line)) and match["page"] not in slugs
+    ]
 
 
 # --- validation --------------------------------------------------------------------------------
@@ -220,6 +236,8 @@ def _labels_exist(build: BuildInput) -> Iterable[str]:
     if not labels:
         where = ", ".join(build.documents) or "the label documents"
         yield f"no page#section label found in {where}: nothing was checked"
+    for item in labels_of_unknown_pages(build.documents, build.slugs):
+        yield f"{item}: no such page"
     anchors = {(chunk.page_slug, anchor) for chunk in build.chunks for anchor in chunk.section_anchors}
     chunk_ids = {chunk.chunk_id for chunk in build.chunks}
     for label in labels:
