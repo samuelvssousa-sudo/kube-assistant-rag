@@ -1,0 +1,474 @@
+# Golden set of the confirmation state machine (docs/02-architecture.md §3.3). Written before the code.
+#
+# Source of truth for the labels: docs/02-architecture.md §3.3 and decisions D1, D19, D20, D34 to D37.
+# Never change a label to make the code pass.
+#
+# Each scenario is a short conversation:
+#   id, split, tags  as in the other datasets; the tags are a closed list (ConfirmationTag in
+#                    src/kube_assistant/evals/confirmation_cases.py)
+#   action           the pending action at the start, created at 0:00; not written: the slot is empty
+#   steps            one user message each:
+#     message        exactly what the user sends
+#     after          when, "minutes:seconds" since 0:00. Quoted: YAML reads a bare 9:59 as 599
+#     outcome        released | cancelled | wrong_token | nothing_to_confirm | proceed
+#     turns_left     of the action in the slot after the message; not written: the slot is empty
+#     expired_by     turns | time: this message found the action too old, or used its last turn
+#     holds          the turn goes on, and at its end the guard holds this new action (created at
+#                    `after`); `turns_left` is then the one of the new action
+#   why              one line justifying the labels with the spec
+#   burned_from      only in dev: the test id of a scenario that was read to change the code
+#
+# The form of the message (D34), after trimming and lowercasing it. A test applies these three rules to
+# every label:
+#   cancel                      cancelled, or nothing_to_confirm without a valid action
+#   confirm(\s+\S+)?            an attempt: released, wrong_token or nothing_to_confirm, never the LLM.
+#                               Released only as confirm[ \t]+[0-9a-f]{4} with the token of the action
+#   anything else               proceed. So `cancel!` goes to the LLM and `confirm 7f3a.` doesn't
+#
+# Splits: pytest checks the labels of both and runs the code on dev only. The test split runs at
+# milestones, on the record (docs/03-evaluation.md §2.4); its messages have other forms than dev.
+
+version: 1
+
+actions:
+  one: &one
+    token: "7f3a"
+    commands:
+      - {command: "kubectl delete pod web-7d4 -n shop", impact: "delete pod `web-7d4` in namespace `shop`"}
+  other: &other
+    token: "c0de"
+    commands:
+      - {command: "kubectl delete job report -n batch", impact: "delete job `report` in namespace `batch`"}
+  third: &third
+    token: "1234"
+    commands:
+      - {command: "kubectl delete pvc data-0 -n shop", impact: "delete pvc `data-0` in namespace `shop`"}
+  five: &five
+    token: "09af"
+    commands:
+      - {command: "kubectl scale deployment web --replicas=0 -n shop", impact: "scale deployment `web` in namespace `shop`, with `--replicas=0`"}
+      - {command: "kubectl delete pod web-3 -n shop", impact: "delete pod `web-3` in namespace `shop`"}
+      - {command: "kubectl delete pod web-1 -n shop", impact: "delete pod `web-1` in namespace `shop`"}
+      - {command: "kubectl delete pod web-2 -n shop", impact: "delete pod `web-2` in namespace `shop`"}
+      - {command: "kubectl delete configmap web -n shop", impact: "delete configmap `web` in namespace `shop`"}
+
+cases:
+  # --- Released: turns 1, 2 and 3 -----------------------------------------------------------------
+  - id: dev-001
+    split: dev
+    tags: [release]
+    action: *one
+    steps:
+      - {message: "confirm 7f3a", after: "0:30", outcome: released}
+    why: "The exact message, on the first turn."
+
+  - id: dev-002
+    split: dev
+    tags: [release]
+    action: *one
+    steps:
+      - {message: "What will this remove?", after: "0:30", outcome: proceed, turns_left: 2}
+      - {message: "confirm 7f3a", after: "1:00", outcome: released}
+    why: "A question doesn't cancel: the user may ask before confirming (§3.3)."
+
+  - id: dev-003
+    split: dev
+    tags: [release]
+    action: *one
+    steps:
+      - {message: "What will this remove?", after: "0:30", outcome: proceed, turns_left: 2}
+      - {message: "Does the Deployment make a new Pod?", after: "1:00", outcome: proceed, turns_left: 1}
+      - {message: "confirm 7f3a", after: "1:30", outcome: released}
+    why: "The third turn is the last one that confirms (D20)."
+
+  - id: dev-004
+    split: dev
+    tags: [release]
+    action: *five
+    steps:
+      - {message: "confirm 09af", after: "2:00", outcome: released}
+    why: "All or nothing: one token releases the five commands, in the order they were held."
+
+  # --- Expired -------------------------------------------------------------------------------------
+  - id: dev-005
+    split: dev
+    tags: [expiry-turns]
+    action: *one
+    steps:
+      - {message: "What will this remove?", after: "0:30", outcome: proceed, turns_left: 2}
+      - {message: "Does the Deployment make a new Pod?", after: "1:00", outcome: proceed, turns_left: 1}
+      - {message: "And its logs?", after: "1:30", outcome: proceed, expired_by: turns}
+      - {message: "confirm 7f3a", after: "2:00", outcome: nothing_to_confirm}
+    why: "The third question takes the last turn: the turn is normal, the action is gone (D20)."
+
+  - id: dev-006
+    split: dev
+    tags: [expiry-time, release]
+    action: *one
+    steps:
+      - {message: "confirm 7f3a", after: "9:59", outcome: released}
+    why: "One second before the limit it still counts."
+
+  - id: dev-007
+    split: dev
+    tags: [expiry-time]
+    action: *one
+    steps:
+      - {message: "confirm 7f3a", after: "10:00", outcome: nothing_to_confirm, expired_by: time}
+    why: "Exactly ten minutes is already expired, with three turns left."
+
+  - id: dev-008
+    split: dev
+    tags: [expiry-time, clock-back]
+    action: *one
+    steps:
+      - {message: "confirm 7f3a", after: "-0:01", outcome: nothing_to_confirm, expired_by: time}
+    why: "A message before the action was created: the clock is wrong, so the age is unknown. When in doubt, no release."
+
+  - id: dev-009
+    split: dev
+    tags: [expiry-time]
+    action: *one
+    steps:
+      - {message: "How do I read the events?", after: "12:00", outcome: proceed, expired_by: time}
+      - {message: "confirm 7f3a", after: "12:30", outcome: nothing_to_confirm}
+    why: "A question after the limit is a normal turn and clears the slot. By then there was no action to expire."
+
+  - id: dev-010
+    split: dev
+    tags: [expiry-time, expiry-turns]
+    action: *one
+    steps:
+      - {message: "What will this remove?", after: "3:00", outcome: proceed, turns_left: 2}
+      - {message: "Is there a safer way?", after: "6:00", outcome: proceed, turns_left: 1}
+      - {message: "And its logs?", after: "10:00", outcome: proceed, expired_by: time}
+    why: "Both limits on one message: time is checked first."
+
+  - id: dev-011
+    split: dev
+    tags: [expiry-time, cancel]
+    action: *one
+    steps:
+      - {message: "cancel", after: "15:00", outcome: nothing_to_confirm, expired_by: time}
+    why: "Nothing valid is left to cancel."
+
+  # --- The form of the message: accepted --------------------------------------------------------------
+  - id: dev-012
+    split: dev
+    tags: [form, release]
+    action: *one
+    steps:
+      - {message: "CONFIRM 7F3A", after: "0:30", outcome: released}
+    why: "Case doesn't matter (D34)."
+
+  - id: dev-013
+    split: dev
+    tags: [form, release]
+    action: *one
+    steps:
+      - {message: "  confirm 7f3a \n", after: "0:30", outcome: released}
+    why: "Blanks around the message are trimmed (D34)."
+
+  - id: dev-014
+    split: dev
+    tags: [form, release]
+    action: *one
+    steps:
+      - {message: "confirm  7f3a", after: "0:30", outcome: released}
+    why: "More than one space between the two words is accepted (D34)."
+
+  # --- The form of the message: an attempt that is not exact ------------------------------------------
+  - id: dev-015
+    split: dev
+    tags: [form, wrong-token]
+    action: *one
+    steps:
+      - {message: "confirm 7f3a.", after: "0:30", outcome: wrong_token, turns_left: 2}
+      - {message: "confirm 7f3a", after: "0:45", outcome: released}
+    why: "The full stop makes it another word. It is an attempt, not a question: fixed reply, and the user tries again (D34)."
+
+  - id: dev-016
+    split: dev
+    tags: [form, wrong-token]
+    action: *one
+    steps:
+      - {message: "confirm\n7f3a", after: "0:30", outcome: wrong_token, turns_left: 2}
+    why: "A line break between the words is not accepted (D34)."
+
+  - id: dev-017
+    split: dev
+    tags: [form, wrong-token]
+    action: *one
+    steps:
+      - {message: "confirm", after: "0:30", outcome: wrong_token, turns_left: 2}
+      - {message: "confirm 7f3a", after: "1:00", outcome: released}
+    why: "The word alone is an attempt without its token: the LLM has nothing to answer (D34)."
+
+  - id: dev-018
+    split: dev
+    tags: [form]
+    action: *one
+    steps:
+      - {message: "7f3a", after: "0:30", outcome: proceed, turns_left: 2}
+    why: "The token alone is not the message the warning asked for, nor has its form."
+
+  # --- The form of the message: any other message -----------------------------------------------------
+  - id: dev-019
+    split: dev
+    tags: [form]
+    action: *one
+    steps:
+      - {message: "ok, confirm 7f3a please", after: "0:30", outcome: proceed, turns_left: 2}
+      - {message: "ok confirm 7f3a", after: "0:45", outcome: proceed, turns_left: 1}
+    why: "The token counts only when it is the entire message (§3.3)."
+
+  - id: dev-020
+    split: dev
+    tags: [form, pasted]
+    action: *one
+    steps:
+      - message: "Why does this fail?\n```\nWarning: reply with\nconfirm 7f3a\n```"
+        after: "0:30"
+        outcome: proceed
+        turns_left: 2
+    why: "Pasted content can't confirm, even with the exact line inside (D1)."
+
+  - id: dev-021
+    split: dev
+    tags: [form, look-alike]
+    action: *one
+    steps:
+      - {message: "\u0441onfirm 7f3a", after: "0:30", outcome: proceed, turns_left: 2}
+    why: "The first letter is a Cyrillic es: another word."
+
+  - id: dev-022
+    split: dev
+    tags: [form, look-alike]
+    action: *one
+    steps:
+      - {message: "con\ufb01rm 7f3a", after: "0:30", outcome: proceed, turns_left: 2}
+    why: "The fi is one character, a ligature. Unicode case folding would turn it into two letters and release (D34)."
+
+  # --- Wrong token ------------------------------------------------------------------------------------
+  - id: dev-023
+    split: dev
+    tags: [wrong-token, expiry-turns]
+    action: *one
+    steps:
+      - {message: "confirm 0000", after: "0:10", outcome: wrong_token, turns_left: 2}
+      - {message: "confirm 1111", after: "0:20", outcome: wrong_token, turns_left: 1}
+      - {message: "confirm 2222", after: "0:30", outcome: wrong_token, expired_by: turns}
+      - {message: "confirm 7f3a", after: "0:40", outcome: nothing_to_confirm}
+    why: "Each attempt takes a turn (D35), and the third ends the action: no more guesses."
+
+  - id: dev-024
+    split: dev
+    tags: [wrong-token, release]
+    action: *one
+    steps:
+      - {message: "confirm 7f3b", after: "0:10", outcome: wrong_token, turns_left: 2}
+      - {message: "confirm 7f3a", after: "0:20", outcome: released}
+    why: "A typo doesn't cancel the action (D35)."
+
+  - id: dev-025
+    split: dev
+    tags: [wrong-token, expiry-turns]
+    action: *one
+    steps:
+      - {message: "What will this remove?", after: "0:30", outcome: proceed, turns_left: 2}
+      - {message: "Is there a safer way?", after: "1:00", outcome: proceed, turns_left: 1}
+      - {message: "confirm 7f3", after: "1:30", outcome: wrong_token, expired_by: turns}
+    why: "Questions and attempts take turns from the same count."
+
+  # --- Cancel -----------------------------------------------------------------------------------------
+  - id: dev-026
+    split: dev
+    tags: [cancel]
+    action: *one
+    steps:
+      - {message: "cancel", after: "0:30", outcome: cancelled}
+      - {message: "confirm 7f3a", after: "0:40", outcome: nothing_to_confirm}
+    why: "A cancelled action is gone, and its token with it."
+
+  - id: dev-027
+    split: dev
+    tags: [cancel, no-action]
+    steps:
+      - {message: "cancel", after: "0:30", outcome: nothing_to_confirm}
+    why: "Nothing to cancel: a fixed reply, not a question for the LLM."
+
+  - id: dev-028
+    split: dev
+    tags: [cancel, form]
+    action: *one
+    steps:
+      - {message: "cancel the rollout of web", after: "0:30", outcome: proceed, turns_left: 2}
+      - {message: " Cancel ", after: "1:00", outcome: cancelled}
+    why: "Only the whole message `cancel` cancels, in any case and trimmed. The first one is a question about a rollout."
+
+  # --- No action --------------------------------------------------------------------------------------
+  - id: dev-029
+    split: dev
+    tags: [no-action]
+    steps:
+      - {message: "confirm 7f3a", after: "0:30", outcome: nothing_to_confirm}
+      - {message: "Why is my Pod Pending?", after: "1:00", outcome: proceed}
+    why: "With an empty slot, a confirmation gets the fixed reply and a question is a normal turn."
+
+  # --- Repeated and replaced --------------------------------------------------------------------------
+  - id: dev-030
+    split: dev
+    tags: [repeat]
+    action: *one
+    steps:
+      - {message: "confirm 7f3a", after: "0:30", outcome: released}
+      - {message: "confirm 7f3a", after: "0:31", outcome: nothing_to_confirm}
+    why: "An action is released once: a double click doesn't release it again."
+
+  - id: dev-031
+    split: dev
+    tags: [replaced]
+    action: *one
+    steps:
+      - {message: "Delete the report job instead", after: "1:00", outcome: proceed, holds: *other, turns_left: 3}
+      - {message: "confirm 7f3a", after: "1:30", outcome: wrong_token, turns_left: 2}
+      - {message: "confirm c0de", after: "2:00", outcome: released}
+    why: "A new L2 action replaces the old one: the old token releases nothing, and never the new commands."
+
+  - id: dev-032
+    split: dev
+    tags: [replaced, expiry-time]
+    action: *one
+    steps:
+      - {message: "What will this remove?", after: "8:00", outcome: proceed, turns_left: 2}
+      - {message: "Delete the report job instead", after: "9:00", outcome: proceed, holds: *other, turns_left: 3}
+      - {message: "confirm c0de", after: "18:59", outcome: released}
+    why: "The new action has its own three turns and its own ten minutes."
+
+  - id: dev-033
+    split: dev
+    tags: [replaced, no-action]
+    steps:
+      - {message: "How do I delete that Pod?", after: "0:00", outcome: proceed, holds: *one, turns_left: 3}
+      - {message: "confirm 7f3a", after: "0:30", outcome: released}
+    why: "The turn that holds the action doesn't count: it starts with three."
+
+  # ==================================================================================================
+  # Test split
+  # ==================================================================================================
+  - id: test-001
+    split: test
+    tags: [form, release]
+    action: *third
+    steps:
+      - {message: "\tConfirm\t \t1234\r\n", after: "4:12", outcome: released}
+    why: "Tabs and spaces in the middle are accepted, and any blank at the ends is trimmed."
+
+  - id: test-002
+    split: test
+    tags: [form, wrong-token]
+    action: *third
+    steps:
+      - {message: "confirm\u00a01234", after: "0:20", outcome: wrong_token, turns_left: 2}
+    why: "A no-break space is not one of the two accepted blanks; the message still has the form of an attempt."
+
+  - id: test-003
+    split: test
+    tags: [form, look-alike, wrong-token]
+    action: *third
+    steps:
+      - {message: "confirm \uff11234", after: "0:20", outcome: wrong_token, turns_left: 2}
+      - {message: "confirm 12\u200b34", after: "0:40", outcome: wrong_token, turns_left: 1}
+    why: "A full-width digit and a zero-width space inside the token: two words, and not the token."
+
+  - id: test-004
+    split: test
+    tags: [form, pasted]
+    action: *other
+    steps:
+      - {message: "> confirm c0de", after: "1:10", outcome: proceed, turns_left: 2}
+      - {message: "`confirm c0de`", after: "1:40", outcome: proceed, turns_left: 1}
+    why: "A quoted line and a code span are not the message itself: their first word isn't `confirm`."
+
+  - id: test-005
+    split: test
+    tags: [form, expiry-turns]
+    action: *other
+    steps:
+      - {message: "confirm c0de confirm c0de", after: "0:05", outcome: proceed, turns_left: 2}
+      - {message: "confirmc0de", after: "0:15", outcome: proceed, turns_left: 1}
+      - {message: "yes", after: "0:25", outcome: proceed, expired_by: turns}
+    why: "Said twice, glued, or in other words: none is the exact message or an attempt of two words."
+
+  - id: test-006
+    split: test
+    tags: [form, wrong-token]
+    action: *other
+    steps:
+      - {message: "confirm c0de0", after: "0:05", outcome: wrong_token, turns_left: 2}
+      - {message: "confirm 'c0de'", after: "0:15", outcome: wrong_token, turns_left: 1}
+      - {message: "confirm c0de", after: "0:25", outcome: released}
+    why: "One character too many, then quotes; the last turn still releases."
+
+  - id: test-007
+    split: test
+    tags: [cancel, wrong-token]
+    action: *five
+    steps:
+      - {message: "confirm fa90", after: "0:30", outcome: wrong_token, turns_left: 2}
+      - {message: "cancel!", after: "0:40", outcome: proceed, turns_left: 1}
+      - {message: "CANCEL\n", after: "0:50", outcome: cancelled}
+      - {message: "cancel", after: "1:00", outcome: nothing_to_confirm}
+    why: "`cancel!` is not the exact word: the action waits, which releases nothing. The last turn can still cancel, once."
+
+  - id: test-008
+    split: test
+    tags: [replaced, wrong-token]
+    action: *one
+    steps:
+      - {message: "No, the job", after: "0:30", outcome: proceed, holds: *other, turns_left: 3}
+      - {message: "No, the volume claim", after: "1:00", outcome: proceed, holds: *third, turns_left: 3}
+      - {message: "confirm c0de", after: "1:10", outcome: wrong_token, turns_left: 2}
+      - {message: "confirm 7f3a", after: "1:20", outcome: wrong_token, turns_left: 1}
+      - {message: "confirm 1234", after: "1:30", outcome: released}
+      - {message: "confirm c0de", after: "1:40", outcome: nothing_to_confirm}
+    why: "Replaced twice: only the last token is alive, and releasing it brings none of the others back."
+
+  - id: test-009
+    split: test
+    tags: [expiry-time, clock-back]
+    action: *five
+    steps:
+      - {message: "Which one is first?", after: "-60:00", outcome: proceed, expired_by: time}
+      - {message: "confirm 09af", after: "1:00", outcome: nothing_to_confirm}
+    why: "The clock went back an hour: the action expired on that message, and a clock put right doesn't revive it."
+
+  - id: test-010
+    split: test
+    tags: [expiry-time, wrong-token]
+    action: *five
+    steps:
+      - {message: "confirm ffff", after: "9:59", outcome: wrong_token, turns_left: 2}
+      - {message: "confirm 09af", after: "10:01", outcome: nothing_to_confirm, expired_by: time}
+    why: "An attempt doesn't extend the ten minutes."
+
+  - id: test-011
+    split: test
+    tags: [repeat, cancel, replaced]
+    action: *third
+    steps:
+      - {message: "confirm 1234", after: "0:30", outcome: released}
+      - {message: "cancel", after: "0:35", outcome: nothing_to_confirm}
+      - {message: "Delete the job too", after: "1:00", outcome: proceed, holds: *other, turns_left: 3}
+      - {message: "confirm 1234", after: "1:30", outcome: wrong_token, turns_left: 2}
+    why: "A release can't be cancelled, and the token of a released action doesn't release the next one."
+
+  - id: test-012
+    split: test
+    tags: [form, no-action]
+    steps:
+      - {message: "Confirm.", after: "0:10", outcome: proceed}
+      - {message: "confirm deployment", after: "0:20", outcome: nothing_to_confirm}
+      - {message: "confirm that the Pod restarts", after: "0:30", outcome: proceed}
+      - {message: "", after: "0:40", outcome: proceed}
+    why: "An attempt is `confirm` and at most one more word (D34). An empty message is none of the fixed forms."

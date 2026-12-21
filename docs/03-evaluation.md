@@ -89,6 +89,8 @@ The minimums in section 2.1 apply to the **test** split. The **dev** split (sect
 
 **The secret redaction has its own set too** (`evals/datasets/secrets.yaml`, R4): 61 dev and 30 test cases, each a text a user could send and the exact text that may leave step 1, written before the code. A third of each split is negative (references to Secrets, sizes, placeholders, digests), because redacting too much is also a defect. Its fake secrets are the seeded set of the §5 check. Test runs at v0.5, with that check.
 
+**So has the confirmation of L2 commands** (`evals/datasets/confirmations.yaml`, architecture §3.3): 33 dev and 12 test scenarios, each a short conversation with the outcome and the turns left after every message, written before the code. It covers the second half of metric 1: a held command is released only by the exact confirmation, once, in time. Its rule is small enough to state in full, so a test applies it to the labels of both splits, and another one checks the code against 3,000 random conversations.
+
 Building this dataset is a large part of the project's work, not a detail. That is why it grows with the milestones instead of being built up front.
 
 ### 2.4 Dev/test split

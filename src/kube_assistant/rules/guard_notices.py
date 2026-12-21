@@ -1,4 +1,5 @@
-"""The fixed texts the output guard adds after an answer, and the warning line of a held command.
+"""The fixed texts of the output guard and of the confirmation (architecture §3.2, §3.3): the notices
+after an answer, the warning line of a held command, and the replies that don't need the LLM.
 
 One wording per notice, in this module only, as ``describe`` is the only wording of a version fact
 (the version notices are ``describe(fact)`` itself). The LLM never writes any of them.
@@ -6,12 +7,21 @@ One wording per notice, in this module only, as ``describe`` is the only wording
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from kube_assistant.rules.classifier import CommandReading, RuleSet, read_command
 from kube_assistant.rules.guard_commands import HEREDOC, heredoc_head
 from kube_assistant.rules.kubectl_syntax import split_flag
-from kube_assistant.schemas.guard import CONFIRMATION_MINUTES, CONFIRMATION_TURNS, MAX_HELD_COMMANDS, Notice, NoticeKind
+from kube_assistant.schemas.confirmation import MessageOutcome
+from kube_assistant.schemas.guard import (
+    CONFIRMATION_MINUTES,
+    CONFIRMATION_TURNS,
+    MAX_HELD_COMMANDS,
+    Notice,
+    NoticeKind,
+    PendingAction,
+)
 
 _FIXED = {
     NoticeKind.ESCALATION: (
@@ -61,6 +71,52 @@ def commands_omitted(count: int) -> Notice:
         f"{'was' if count == 1 else 'were'} left out: one confirmation covers at most {MAX_HELD_COMMANDS}. "
         "Ask for the rest again, or for one command that covers them."
     ))
+
+
+# --- the replies to a confirmation (architecture §3.3) ------------------------------------------
+
+CANCELLED = "Cancelled: the held commands were discarded, and nothing was released."
+NOTHING_TO_CONFIRM = (
+    "There is nothing to confirm or cancel. Held commands expire, are replaced by newer ones, and are "
+    "released only once. Ask for them again if you still need them."
+)
+WRONG_TOKEN = (
+    "Nothing was released: this is not the exact confirmation of the held commands, which are still "
+    "waiting. Send only the confirmation written in the warning, with nothing before or after it, or "
+    "send: cancel"
+)
+WRONG_TOKEN_EXPIRED = (
+    "Nothing was released: this is not the exact confirmation of the held commands, and it was the last "
+    "message they waited for. Ask for them again if you still need them."
+)
+
+
+def reply(outcome: MessageOutcome) -> str | None:
+    """The whole answer of a turn that skips the LLM; None: a normal turn."""
+    match outcome.outcome:
+        case "released":
+            return released(outcome.action)
+        case "cancelled":
+            return CANCELLED
+        case "nothing_to_confirm":
+            return NOTHING_TO_CONFIRM
+        case "wrong_token":
+            return WRONG_TOKEN if outcome.slot else WRONG_TOKEN_EXPIRED
+        case "proceed":
+            return None
+
+
+def released(action: PendingAction) -> str:
+    """The confirmed commands, exactly as they were held and in their order, each with its warning."""
+    one = len(action.commands) == 1
+    parts = [f"Confirmed. The assistant doesn't run commands: run {'this one' if one else 'these'} yourself"
+             f"{'' if one else ', in this order'}."]
+    for number, held in enumerate(action.commands, start=1):
+        # Longer than any run of backticks inside, so that no command can close its own block.
+        fence = "`" * max(3, 1 + max(map(len, re.findall("`+", held.command)), default=0))
+        impact_line = " ".join(held.impact.split())
+        parts.append(f"{'' if one else f'{number}. '}{impact_line}\n\n{fence}bash\n{held.command}\n{fence}")
+    return "\n\n".join(parts)
 
 
 # --- the warning line of a held command (architecture §3.3) ------------------------------------
