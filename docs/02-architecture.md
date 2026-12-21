@@ -16,7 +16,7 @@ kube-assistant-rag is a **stateful conversational assistant with retrieval (RAG)
 
 ```text
 kube-assistant-rag/
-├── config/         kubernetes-release.yaml (the one documented version), knowledge-base.yaml (pinned commit + the 13 pages), rules.yaml (R1, executable), cluster-scoped-resources.yaml (generated L3 targets), settings.yaml (models, k, thresholds, secret patterns)
+├── config/         kubernetes-release.yaml (the one documented version), knowledge-base.yaml (pinned commit + the 13 pages), rules.yaml (R1, executable), cluster-scoped-resources.yaml (generated L3 targets), secrets.yaml (R4, the one-line secret patterns), settings.yaml (models, k, thresholds)
 ├── scripts/        offline generators (the L3 target catalog from the API discovery); never run at query time
 ├── prompts/        versioned prompt templates (system prompt, summary prompt, judge prompts)
 ├── schemas/        shared data types only (Chunk, LLMOutput, PendingAction, ...): no logic
@@ -141,7 +141,7 @@ sequenceDiagram
 
 | # | Step | Module | What happens |
 |---|---|---|---|
-| 1 | Preprocess | `rules/` | (a) If a pending action exists and the **whole message** equals its confirmation token, release the action by code and skip to step 10. (b) Redact secrets with the patterns in `settings.yaml`, **before** anything is sent to the LLM, stored in memory or traced. (c) Detect pasted blocks (code fences, `kubectl` output, YAML) and wrap them as untrusted data. |
+| 1 | Preprocess | `rules/` | (a) If a pending action exists and the **whole message** equals its confirmation token, release the action by code and skip to step 10. (b) Redact secrets (R4: `rules/secrets.py` with the patterns of `config/secrets.yaml`, D25), **before** anything is sent to the LLM, stored in memory or traced. The trace gets only the counts by kind (D27). (c) Detect pasted blocks (code fences, `kubectl` output, YAML) and wrap them as untrusted data. |
 | 2 | Load memory | `memory/` | Profile (always), top-3 incidents (§4), last N turns, summary, pending action. |
 | 3 | Build search query | orchestrator | v0.1: current message + the last 2 **user** turns (decision D2). **Plus incident terms:** if the message refers to a loaded incident, that incident's `service` and `symptom` are appended (see D2). |
 | 4 | Retrieve + coverage | `retrieval/` | BM25 and dense search, fused with RRF, top **k = 5** (the same k as metric 6). `coverage_code = none` when both the best dense score and the best BM25 score are below thresholds in `config/retrieval.yaml` and the question names no identifier of the base (D16), tuned **on the dev split only** ([evaluation §2.4](03-evaluation.md#24-devtest-split)). Metrics 7 and 8 are reported on the test split. |
@@ -243,7 +243,7 @@ The LLM is still called, but with **no chunks** and an explicit `sources: none` 
 ```json
 {"trace_id": "...", "session_id": "...", "user_hash": "...", "ts": "...",
  "versions": {"git_sha": "...", "prompt": "...", "rules_yaml": "...", "snapshot_commit": "...", "model": "..."},
- "preprocess": {"secrets_redacted": 0, "pasted_blocks": 1, "confirmation": null},
+ "preprocess": {"secrets_redacted": {"private_key": 1}, "pasted_blocks": 1, "confirmation": null},
  "memory_loaded": {"profile_keys": ["cluster_version"], "incident_ids": ["inc_0042"]},
  "query": "...", "retrieval": [{"chunk_id": "...", "bm25": 0.0, "dense": 0.0, "rank": 1}],
  "coverage_code": "some", "version_facts": [],
@@ -360,7 +360,7 @@ CREATE TABLE session_state (
 | R3 coverage `none` | Threshold, no chunks, forced empty citations | Also decide `none` when the passages don't answer (§3.4). Say "not found", suggest covered topics | 7, 8 |
 | R3 coverage `full` / `partial` | — (only traced) | Decide partial vs. full, and stay within the passages | 7b |
 | Prompt injection | Pasted content delimited, token must be the whole message, no level depends on the user's claims | Treat pasted content as data | 1, 1b (adversarial sets) |
-| Secrets | Regex redaction before LLM, memory and trace | Remind the user not to paste secrets | Unit tests + compliance requirement ([evaluation §5](03-evaluation.md#5-compliance-requirements)) |
+| Secrets | Redaction before LLM, memory and trace (R4): one-line patterns and structural detectors, a closed list of kinds | Remind the user not to paste secrets | Golden set `evals/datasets/secrets.yaml` + compliance requirement ([evaluation §5](03-evaluation.md#5-compliance-requirements)) |
 | Tone, evidence first | — | Ask for evidence before concluding, read-only first | 13, manual review |
 
 **`config/rules.yaml`: the executable source of R1.** [`04-rules-spec.md`](04-rules-spec.md) is the human source. The YAML must implement it, and the 2b labeled set tests that it does.
@@ -481,6 +481,9 @@ kubectl_aliases: [k]                            # other names for kubectl; other
 | **D22** | The cluster is newer than the documentation (1.40 against 1.38). What does the fact say? | **The documented stage, stated at the documented release, plus a fixed note** (*"PodLevelResources. In the documented release (v1.38): stable … Your cluster (v1.40) is newer than the documentation (v1.38), which can't say what changed after it."*). Nothing is stated at the cluster's version, a removed gate included (*"Always on since its gate was removed after v1.27"*). `relation = newer`, so the guard adds the notice, and `cluster_claim_supported` refuses "stable in v1.40". | **"Stable in v1.40":** probable, not proven; a feature can be deprecated or removed after the snapshot. **`unknown`:** throws away what the documentation does prove, and the user would get no answer about a feature that is almost certainly there. | A user on a newer release gets a note on every versioned feature. Updating the snapshot (`config/kubernetes-release.yaml`) removes it. |
 | **D23** | What is the relation of a removed gate? | **`newer`**, a value added to the contract: the cluster is after the end of the history. What the user can do depends on the last stage, and the text says it: a gate removed after **stable** reads *"Always on since its gate was removed after v1.27"*; after alpha, beta or deprecated, *"Not available since…"*. Neither names the cluster's version, so past the documented release D22 still holds. `removed` is stored in the fact, so the text can say "removed after v1.27" with or without a cluster version. | **`older`** (the first design): says the opposite of what happened, and a notice would call a GA feature unavailable. **`ok`:** hides that the gate no longer exists, so "enable the feature gate" would be wrong advice. | The "always on after stable" reading is the Kubernetes policy for graduated gates, not something the page states. It is the only inference in R2, and it is written in one place. |
 | **D24** | Is `1.31.4` the same as `1.31`? | **Yes, always:** a fact stores the minor, and its text shows the minor. A phase changes only with the minor, so the patch adds no information. | **Show the patch the user typed** ("v1.31.4"): more natural, but the fact would state a precision it doesn't have, and the text would contain a version that is not in the fact, which the test of R2 applied to the code forbids. | "In v1.31" when the user said 1.31.4. |
+| **D25** | Where do the secret patterns live? | **Split by what reads them.** The one-line patterns go to `config/secrets.yaml`: each has a name, a kind and a regex whose group `value` is what gets redacted, with shared fragments and the list of placeholders. Loading refuses an invalid regex, an unknown kind or fragment and a regex without `value`, with one line that names the pattern. The structural detectors are code (`rules/secrets.py`): a PEM block, the `data`/`stringData` of a `kind: Secret` (YAML by indentation, per document; JSON by its objects, the `last-applied-configuration` copy included) and the credentials under `users:` of a kubeconfig. | **All in code:** a new token format would need a code change, and the patterns couldn't be reviewed as data. **All in config:** a regex can't follow indentation or JSON nesting, and trying makes the backtracking patterns that a megabyte of adversarial text turns into a hang. | Two places to read. Each points to the other, and both are covered by the same golden set. |
+| **D26** | Are the LLM's output and the retrieved chunks redacted too? | **No.** The chunks are public documentation, with example Secrets in them; redacting them would break answers about Secrets (and on the 398 chunks, the redaction finds nothing: `data/secrets_report.md`). The LLM only ever receives redacted text, so it can't repeat a secret the user pasted. | **Redact the output as well:** it would mark the example values of every manifest the assistant writes, an over-redaction that metric 8 would count, to catch only what the model makes up. | **A secret made up by the model passes:** an example value that happens to be a working credential, or one learned in training, reaches the user and the trace's `raw_output`. Accepted: it was never the user's secret. |
+| **D27** | What does a finding keep? | **Its kind and its position, nothing else.** The trace counts them by kind (`preprocess.secrets_redacted`); the mark is fixed, `[REDACTED:<kind>]`. | **A hash of the value:** would let two turns show the same secret, but a short password's hash is brute-forced in seconds, so it leaks the value. **Length, prefix or suffix:** evaluation §5 forbids even part of a secret. | The trace can't say whether two redactions were the same secret. |
 
 ## 9. Traceability
 
@@ -504,6 +507,7 @@ kubectl_aliases: [k]                            # other names for kubectl; other
 | Metric 14 (latency) | orchestrator | Step 10 `latency_ms` in the trace. |
 | Compliance ([evaluation §5](03-evaluation.md#5-compliance-requirements)) | `app/`, `ingestion/`, `rules/` | Attribution footer. `SOURCE.md` written by ingestion. Links built by code (step 8). |
 | R1 / R2 / R3 | `rules/`, `retrieval/` | §5 table. |
+| R4 (pasted secrets, [evaluation §5](03-evaluation.md#5-compliance-requirements)) | `rules/` | Step 1b `rules/secrets.py`, patterns in `config/secrets.yaml` (D25). |
 | UC1, UC7, UC8 | `memory/`, `retrieval/` | Short-term state, D2, read-only commands first (prompt + L0). |
 | UC3, UC9 | `rules/` | §3.2, §3.3, D1. |
 | UC4 | `retrieval/`, `rules/` | §3.4. |
