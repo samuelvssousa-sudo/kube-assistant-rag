@@ -73,14 +73,34 @@ The hybrid is level with embeddings alone on the whole set, and ahead of each se
 [architecture](docs/02-architecture.md). The [full report](data/retrieval_report.md) has the failed
 questions, each with a verdict.
 
-## Output guard
+## Rules layer
 
-The guard turns the model's output into the only answer the user sees: it holds commands that need a
+*The LLM proposes, the code decides.* What must never fail doesn't depend on the model: code redacts
+the secrets of the message and tells pasted from typed text before the LLM sees it, and turns the
+model's output into the only answer the user gets. That step holds the commands that need a
 confirmation, escalates cluster-admin ones, and removes made-up links, sources, versions and incidents.
-On the dev split of its golden set (87 hand-written outputs): **87/87 match their label exactly, no L2
-or L3 command reaches the user, and the 22 negative cases (outputs that only look like a violation)
-are left untouched.** These are dev numbers, so they are optimistic; the 30 test cases run at a
-milestone. The [report](data/guard_report.md) counts the events by reason.
+
+<!-- rules-report: generated, do not edit -->
+| Part | Measured on (dev) | Result | Target | Details |
+|---|---|---|---|---|
+| R1, command classifier | 31 commands | right level: L0 8/8, L1 1/1, L2 12/12, L3 10/10; below their level: 0 L2, 0 L3 | met | [commands.yaml](evals/datasets/commands.yaml) |
+| R2, version facts | 12 facts written by hand | 12/12 identical | met | [guard.yaml](evals/datasets/guard.yaml) |
+| R4, secret redaction | 61 messages, and the 398 chunks of the documentation | 0 of 55 secrets leaked; 21/21 negative cases intact; 0 redactions in the chunks | met | [secrets_report.md](data/secrets_report.md) |
+| Step 1c, pasted content | 43 messages | recall 38/40 blocks, precision 38/38; 8/8 typed messages untouched | met | [pasted.yaml](evals/datasets/pasted.yaml) |
+| Output guard | 87 LLM outputs written by hand | 87/87 exact; 0 L2 or L3 commands visible; 22/22 negative cases untouched | met | [guard_report.md](data/guard_report.md) |
+| Confirmation of L2 commands | 33 scenarios, and 3000 random conversations | 33/33 scenarios exact; 0 improper releases in 25410 messages, 1120 proper ones; 0 broken invariants | met | [confirmations.yaml](evals/datasets/confirmations.yaml) |
+<!-- /rules-report -->
+
+**These are dev split numbers**, so they are optimistic: the code was written against these cases. The
+test splits run at milestones. One command measures all of it again, and fails if a target is missed or a
+number here is out of date:
+
+```shell
+python -m kube_assistant.evals.rules_report --check
+```
+
+The [report](data/rules_report.md) has the version of each golden set. What the layer does **not** do is in
+one table too: [known limits](docs/04-rules-spec.md#known-limits-of-the-rules-layer).
 
 ## Documentation
 

@@ -12,23 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from kube_assistant.evals.secret_cases import FORMAT_TAGS, SecretCase, SecretTag, load_secret_dataset
+from kube_assistant.evals.secret_cases import FORMAT_TAGS, SecretCase, SecretTag, leaked, load_secret_dataset
 from kube_assistant.schemas.secret import SECRET_KINDS
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASET = load_secret_dataset(ROOT / "evals" / "datasets" / "secrets.yaml")
 CASES = {case.id: case for case in DATASET.cases}
 MARK = re.compile(r"\[REDACTED:([a-z_]+)\]")
-LEAK_WINDOW = 8                     # evaluation §5: not even 8 characters of a secret
 
 every_case = pytest.mark.parametrize("case", CASES.values(), ids=CASES.keys())
-
-
-def windows(secret: str) -> set[str]:
-    """The secret, and every piece of it as long as the window."""
-    if len(secret) <= LEAK_WINDOW:
-        return {secret}
-    return {secret[i:i + LEAK_WINDOW] for i in range(len(secret) - LEAK_WINDOW + 1)}
 
 
 @every_case
@@ -60,8 +52,7 @@ def test_the_expected_text_is_the_text_with_spans_replaced(case: SecretCase) -> 
 def test_no_seeded_secret_survives_in_the_label(case: SecretCase) -> None:
     if case.expected is None:
         return
-    for secret in case.secrets:
-        assert not [piece for piece in windows(secret) if piece in case.expected.text], secret
+    assert leaked(case.secrets, case.expected.text) == []
 
 
 def test_both_splits_have_enough_cases_and_negatives() -> None:

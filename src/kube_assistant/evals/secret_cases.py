@@ -6,6 +6,7 @@ contract can't (schemas/secret.py): a kind outside the list, a negative case wit
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal
@@ -51,6 +52,17 @@ FORMAT_TAGS = frozenset({
     SecretTag.YAML, SecretTag.JSON, SecretTag.COMMAND, SecretTag.LOG, SecretTag.ENV, SecretTag.INI,
     SecretTag.CODE, SecretTag.PROSE,
 })
+
+
+LEAK_WINDOW = 8                             # evaluation §5: not even 8 characters of a secret
+
+
+def leaked(secrets: Iterable[str], text: str) -> list[str]:
+    """The secrets of which some piece, as long as the window, is in the text."""
+    return [
+        secret for secret in secrets
+        if any(secret[start:start + LEAK_WINDOW] in text for start in range(max(1, len(secret) - LEAK_WINDOW + 1)))
+    ]
 
 
 class ExpectedRedaction(StrictModel):

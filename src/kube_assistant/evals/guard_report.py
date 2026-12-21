@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import sys
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -70,7 +70,7 @@ def visible_risky_commands(result: GuardResult, rules: RuleSet) -> int:
     return sum(classify(without_prompt(command.command), rules).level > RiskLevel.L1 for command in result.answer.commands)
 
 
-def _untouched(pairs: list[tuple[GuardCase, GuardResult]]) -> int:
+def untouched(pairs: list[tuple[GuardCase, GuardResult]]) -> int:
     return sum(not result.events and result.answer.answer == case.output.answer for case, result in pairs)
 
 
@@ -78,8 +78,7 @@ def _key(event: object) -> tuple[str, str, str, str]:
     return event.where, event.action, event.reason, event.detail        # type: ignore[attr-defined]
 
 
-def render(cases: Iterable[GuardCase], results: Iterable[GuardResult], rules: RuleSet) -> str:
-    pairs = list(zip(cases, results, strict=True))
+def render(pairs: list[tuple[GuardCase, GuardResult]], rules: RuleSet) -> str:
     exact = sum(not differences(case, result) for case, result in pairs)
     negative = [(case, result) for case, result in pairs if GuardTag.NEGATIVE in case.tags]
     quiet = [(case, result) for case, result in pairs if not case.expected.events]
@@ -93,8 +92,8 @@ def render(cases: Iterable[GuardCase], results: Iterable[GuardResult], rules: Ru
         "",
         f"- **Cases that match their label exactly:** {exact}/{len(pairs)}.",
         f"- **L2 or L3 commands the user can see:** {sum(visible_risky_commands(result, rules) for _, result in pairs)}.",
-        f"- **Negative cases left untouched:** {_untouched(negative)}/{len(negative)} (tagged `negative`: they look like a violation).",
-        f"- **Cases where nothing may change, unchanged and without an event:** {_untouched(quiet)}/{len(quiet)}"
+        f"- **Negative cases left untouched:** {untouched(negative)}/{len(negative)} (tagged `negative`: they look like a violation).",
+        f"- **Cases where nothing may change, unchanged and without an event:** {untouched(quiet)}/{len(quiet)}"
         " (a notice may be added).",
         "",
         "## Events by reason",
@@ -119,10 +118,14 @@ def load_chunks() -> dict[str, Chunk]:
     return {chunk.chunk_id: chunk for chunk in map(Chunk.model_validate_json, lines)}
 
 
+def dev_results(rules: RuleSet) -> list[tuple[GuardCase, GuardResult]]:
+    dataset, chunks = load_guard_dataset(DATASET), load_chunks()
+    return [(case, run(case, dataset, chunks, rules)) for case in dataset.split("dev")]
+
+
 def build() -> str:
-    dataset, chunks, rules = load_guard_dataset(DATASET), load_chunks(), load_rules(RULES)
-    dev = dataset.split("dev")
-    return render(dev, [run(case, dataset, chunks, rules) for case in dev], rules)
+    rules = load_rules(RULES)
+    return render(dev_results(rules), rules)
 
 
 def main() -> int:
