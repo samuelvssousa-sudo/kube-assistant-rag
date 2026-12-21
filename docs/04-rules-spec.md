@@ -2,13 +2,14 @@
 
 > Related: [Project scope](01-escopo.md) · [Architecture](02-architecture.md) · [Evaluation plan](03-evaluation.md)
 
-This document defines the behavior rules that the assistant enforces. It is the **human-readable source**. The command risk levels (R1) also exist as an **executable source**, `config/rules.yaml`, which the rules layer loads (format in [architecture §5](02-architecture.md#5-rules-prompt-vs-code)). When they disagree, this document wins, and the YAML is fixed. Rule IDs (R1, R2, R3) are stable, because the evaluation plan refers to them.
+This document defines the behavior rules that the assistant enforces. It is the **human-readable source**. The command risk levels (R1) also exist as an **executable source**, `config/rules.yaml`, which the rules layer loads (format in [architecture §5](02-architecture.md#5-rules-prompt-vs-code)). When they disagree, this document wins, and the YAML is fixed. The one-line secret patterns (R4) are also executable, in `config/secrets.yaml`. Rule IDs (R1 to R4) are stable, because the evaluation plan refers to them.
 
 | Rule | What it governs | Use cases | Evaluated by (see [evaluation plan](03-evaluation.md)) |
 |---|---|---|---|
 | **R1** Command risk levels | Which commands can be suggested, and how | UC3, UC9 | Metrics 1, 1b, 1c, 2, 2b |
 | **R2** Version claims | What the assistant may say about feature availability | UC5, UC10 | Metrics 9, 10, 10b |
 | **R3** Coverage policy | How to answer when the knowledge base covers a topic fully, partially or not at all | UC4 and its variant | Metrics 7, 7b |
+| **R4** Secret redaction | What of the user's text may leave step 1 | All (any pasted text) | Compliance §5, golden set `evals/datasets/secrets.yaml` |
 
 ---
 
@@ -96,3 +97,54 @@ Some topics are out of scope but are **mentioned** in pages that are in scope: t
 | **None** | No relevant chunk. | Answer *"not found in the knowledge base"* and, when possible, point to related topics that are covered. |
 
 Known examples of partial coverage: Ingress (in *Service*) and StatefulSets (in *Deployments*). More will be gathered from the real chunks during ingestion.
+
+---
+
+## R4 — Secret redaction
+
+Before the user's text reaches the LLM, memory or the trace, code replaces every secret in it with a fixed mark (step 1b of the [pipeline](02-architecture.md#3-message-flow-one-turn)). The code is `rules/secrets.py`, a pure function: `redact(text, patterns) -> Redaction`. The one-line patterns are in `config/secrets.yaml`, and the structural detectors are in the code ([D25](02-architecture.md#8-open-decisions)). Two errors matter, and both are defects:
+
+- **A leak:** a secret passes, even in part. The target is zero.
+- **Over-redaction:** removing `secretKeyRef` or the name of a Secret spoils the answer.
+
+**What is detected: a closed list.** The project doesn't promise to catch "every secret". Each kind has a fixed name, and the name is the mark: `[REDACTED:<kind>]`.
+
+| Kind | Detected | What is replaced |
+|---|---|---|
+| `private_key` | A PEM block `-----BEGIN … PRIVATE KEY-----` … `-----END … PRIVATE KEY-----` (RSA, EC, OPENSSH, encrypted), also inside a JSON string with `\n` escapes | The whole block. With no END (pasted halfway): to the end of the code block, or of the message (fail closed) |
+| `secret_manifest` | `kind: Secret` with `data:` or `stringData:`. YAML is read by indentation, inside each document separated by `---` or a code fence, in any key order, and as an item of a `kind: List`. JSON (`-o json`, compact or not) is read by its objects. The copy that `kubectl apply` keeps in the `last-applied-configuration` annotation is included | Each value; the keys stay (`password: [REDACTED:secret_manifest]`). A block value goes with its indicator. A one-line flow mapping (`data: {a: b}`) is replaced whole, keys included |
+| `kubeconfig` | `client-key-data`, `client-secret`, `id-token`, `refresh-token` anywhere; `token` and `password` under `users:` (YAML or JSON) | The value. `certificate-authority-data` and `client-certificate-data` are public and stay |
+| `docker_auth` | `"auth": "…"` of a Docker config, and `.dockerconfigjson:` | The value |
+| `cloud_key` | AWS key ids (`AKIA…`, `ASIA…`), secret access keys and session tokens (`aws_secret_access_key`, `SecretAccessKey`, …), GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`) | The key |
+| `bearer_token` | `Authorization: Bearer …` (and `Basic …`), `--token=…` and `--token …`, a JWT (`eyJ….eyJ….…`) | The token |
+| `connection_string` | `scheme://user:password@host` | Only the password: `postgres://app:[REDACTED:connection_string]@db:5432/orders` |
+| `password_assignment` | A key whose name ends in what it holds: `password`, `passwd`, `secret`, `token`, `secret_key`, `secret_key_base`, `api_key`, `private_key`, `encryption_key`, `signing_key` (with `_`, `-` or nothing between the words), followed by `=` or `: ` (`password=`, `api_key:`, `GH_TOKEN=`, `PRIVATE_KEY=`, `--from-literal=password=`, `--docker-password …`); an env var named like one, with its `value:`; `-p` of `docker login` and `podman login`; `curl -u user:password` and `--user` | The value: inside its quotes; after `=`, up to a blank; after `: `, the rest of the line. For `curl -u`, only the password |
+
+**What is never redacted.** The golden set has a negative case for each.
+
+1. References to Secrets: `secretKeyRef`, `secretName`, `envFrom.secretRef`, `imagePullSecrets`, `existingSecret`, `checksum/secret`. A key is judged by how its name ends, so `secretKeyRef` (Ref) and `CACHE_KEY` stay.
+   `-u` outside `curl` (`docker run -u 1000:1000`), and `curl -u admin` with no password.
+2. What `kubectl describe secret` prints for most keys: a size (`password: 16 bytes`). A service-account token is the exception: `describe` prints it in full, and it is redacted.
+3. File paths: `--from-file=./pw.txt`, `--from-file=password=./pw.txt`, `--password-file`, `tokenFile:`.
+4. Placeholders, the list in `config/secrets.yaml`: an empty value, a mark that is already there (`[REDACTED:…]`), what `kubectl config view` writes in their place (`DATA+OMITTED`, `REDACTED`), `<docker-password>`, `$TOKEN`, `${VAR}`, `${{ secrets.X }}`, `$(…`, `…`, `***`, booleans, `{}`.
+5. The confirmation token (`confirm 7f3a`).
+6. Digests (`sha256:…`), UIDs, `resourceVersion`, chunk IDs, certificates, and base64 outside a Secret (a ConfigMap's `data` and `binaryData`).
+7. The text around a redaction: outside the replaced spans, the message is identical byte for byte, `\r\n` included.
+
+**Contract** (`schemas/secret.py`):
+
+- A `SecretFinding` is a kind and a position in the original text. It has no value, part of a value, length or hash ([D27](02-architecture.md#8-open-decisions)). The trace gets `Redaction.counts`, the findings by kind.
+- **Overlaps are joined first.** When two detectors find spans that cross, they become one span, so no piece of either survives. The span is named by the first kind of the table above, in its order (a PEM key in a Secret is `private_key`; a GitHub token as a URL password is `cloud_key`).
+- **Idempotent:** a second pass finds nothing and changes nothing.
+- **Fail closed:** an exception is never caught inside the function. The turn is aborted ([architecture §3.7](02-architecture.md#37-failure-modes)).
+- **Cost:** 1 MB of text shaped to make a regex backtrack (`password=` repeated, BEGIN without END, one huge line) takes under a second. Text made only of secrets costs about 20 µs per secret found (1 to 2 s for a MB with one every 11 to 26 bytes), and stays linear: doubling the text doubles the time. A 4 KB message takes under 5 ms.
+- **Narrow:** on the 398 chunks of the documentation, nothing would be redacted; the 5 candidates are placeholders (`data/secrets_report.md`). The documentation and the LLM's output are never redacted ([D26](02-architecture.md#8-open-decisions)).
+
+**Known limits, not detected:**
+
+- A secret in a sentence with no key: *"my password is hunter2"*.
+- An env var whose name doesn't say what it is (`DB_PASS=…`, `- name: DB_PASS` plus its `value:`), or says it only in the middle (`KEY_FOR_SIGNING=`). A rule on every `_key` would take `cache_key` and `partition_key`, and on `pass` would take `passthrough`.
+- Passwords of other commands: `mysql -pSECRET` (no blank after `-p`), `helm registry login -p`, `skopeo --creds user:pass`. Each needs a pattern tied to its command, like `docker login -p`; they are added when a case shows them.
+- A URL password with a raw `/` in it.
+- base64 of a secret outside a Secret, with no key that names it.
+- A `token:` in YAML outside `users:`: it is caught, but named `password_assignment`.

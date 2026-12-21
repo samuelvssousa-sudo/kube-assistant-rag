@@ -163,7 +163,7 @@ P0 alone covers every core component. Only version awareness depends on P1.
 - **No replacement for an on-call engineer.** No SLA and no incident management.
 - **No real-time monitoring.** No alerts, metrics or log ingestion.
 - **No generation of full production manifests or IaC.** Only reviews and snippets.
-- **No secret handling.** Users are told not to paste secrets, and credentials are never stored in memory. Automatic redaction is future work.
+- **No secret detection beyond a closed list.** Pasted secrets of the kinds listed in [R4](04-rules-spec.md#r4--secret-redaction) are redacted before they reach the LLM, memory or traces; other kinds are not detected. Users are still told not to paste secrets, and credentials are never stored in memory.
 - **No model training.** Prompting and retrieval only. The reasoned decision on customization (prompting vs. RAG vs. fine-tuning) is in the [architecture document](02-architecture.md#6-customization-decision-why-not-fine-tuning).
 - **No multilingual support** in v1.
 

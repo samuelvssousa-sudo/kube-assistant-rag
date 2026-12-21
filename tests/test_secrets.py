@@ -1,0 +1,181 @@
+"""The redaction of step 1b (rules/secrets.py), on the dev split of its golden set and on its contract."""
+
+import re
+import time
+from pathlib import Path
+
+import pytest
+import yaml
+from pydantic import ValidationError
+from test_secret_dataset import DATASET, windows
+
+from kube_assistant.rules.secrets import SecretPatterns, load_secret_patterns, redact
+from kube_assistant.schemas.secret import SecretFinding
+from kube_assistant.yaml_files import InvalidFileError
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = ROOT / "config" / "secrets.yaml"
+DEV = DATASET.split("dev")
+dev_case = pytest.mark.parametrize("case", DEV, ids=[case.id for case in DEV])
+
+
+@pytest.fixture(scope="module")
+def patterns() -> SecretPatterns:
+    return load_secret_patterns(CONFIG)
+
+
+# --- the golden set, dev split ---------------------------------------------------------------------
+
+@dev_case
+def test_the_redaction_matches_the_label(case, patterns) -> None:
+    result = redact(case.text, patterns)
+    expected = case.expected.text if case.expected else case.text
+    assert result.text == expected
+    assert tuple(finding.kind for finding in result.findings) == (case.expected.kinds if case.expected else ())
+
+
+@dev_case
+def test_no_seeded_secret_leaks(case, patterns) -> None:
+    text = redact(case.text, patterns).text
+    for secret in case.secrets:
+        assert not [piece for piece in windows(secret) if piece in text], secret
+
+
+@dev_case
+def test_the_findings_rebuild_the_text(case, patterns) -> None:
+    # The positions are in the original text, and nothing outside them changed.
+    result = redact(case.text, patterns)
+    rebuilt, last = [], 0
+    for finding in result.findings:
+        rebuilt += [case.text[last:finding.start], f"[REDACTED:{finding.kind}]"]
+        last = finding.end
+    assert "".join([*rebuilt, case.text[last:]]) == result.text
+
+
+@dev_case
+def test_redaction_is_idempotent(case, patterns) -> None:
+    once = redact(case.text, patterns)
+    twice = redact(once.text, patterns)
+    assert twice.text == once.text and twice.findings == ()
+
+
+@dev_case
+def test_redaction_is_deterministic(case, patterns) -> None:
+    assert redact(case.text, patterns) == redact(case.text, patterns)
+
+
+# --- contract ---------------------------------------------------------------------------------------
+
+def test_a_finding_holds_no_value_and_no_hash() -> None:
+    # D27: the kind and where it was, nothing derived from the value.
+    assert set(SecretFinding.model_fields) == {"kind", "start", "end"}
+
+
+def test_findings_are_ordered_and_do_not_overlap() -> None:
+    from kube_assistant.schemas.secret import Redaction
+
+    a, b = SecretFinding(kind="cloud_key", start=0, end=5), SecretFinding(kind="cloud_key", start=3, end=9)
+    with pytest.raises(ValidationError):
+        Redaction(text="x", findings=(a, b))
+    with pytest.raises(ValidationError):
+        Redaction(text="x", findings=(SecretFinding(kind="cloud_key", start=6, end=9), a))
+    with pytest.raises(ValidationError):
+        SecretFinding(kind="cloud_key", start=4, end=4)
+
+
+def test_counts_are_by_kind_for_the_trace(patterns) -> None:
+    result = redact("AKIAFAKEFAKEFAKE0000 password=FAKE-pass-x1 AKIAFAKEFAKEFAKE0001", patterns)
+    assert result.counts == {"cloud_key": 2, "password_assignment": 1}
+    assert redact("nothing here", patterns).counts == {}
+
+
+def test_an_error_inside_redact_is_not_swallowed(patterns, monkeypatch) -> None:
+    # Fail closed (architecture §3.7): the turn aborts; the text never leaves half redacted.
+    import kube_assistant.rules.secrets as secrets
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("detector failed")
+
+    monkeypatch.setattr(secrets, "_private_keys", broken)
+    with pytest.raises(RuntimeError):
+        redact("-----BEGIN PRIVATE KEY-----", patterns)
+
+
+# --- configuration -----------------------------------------------------------------------------------
+
+BAD_CONFIGS = {
+    "invalid-regex": ({"regex": "(?P<value>(unclosed"}, "invalid regular expression"),
+    "unknown-kind": ({"kind": "api_token"}, "kind"),
+    "no-value-group": ({"regex": "AKIA[A-Z0-9]{16}"}, "value"),
+    "unknown-fragment": ({"regex": "{nowhere}(?P<value>x)"}, "nowhere"),
+}
+
+
+@pytest.mark.parametrize("change, words", BAD_CONFIGS.values(), ids=BAD_CONFIGS.keys())
+def test_a_bad_configuration_is_refused_at_load(tmp_path, change, words) -> None:
+    data = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
+    data["patterns"][0] = {**data["patterns"][0], **change}
+    path = tmp_path / "secrets.yaml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    with pytest.raises(InvalidFileError) as error:
+        load_secret_patterns(path)
+    message = error.value.message()                         # what the command line prints
+    assert "\n" not in message and words in message and data["patterns"][0]["name"] in message
+
+
+# --- cost --------------------------------------------------------------------------------------------
+
+# Shapes that make a regex backtrack: each must stay under a second for 1 MB.
+ADVERSARIAL = {
+    "password-repeated": "password=" * 120_000,
+    "begin-without-end": "-----BEGIN PRIVATE KEY-----\n```\n" * 32_000,
+    "one-huge-line": "a" * 1_000_000,
+    "dotted-word": "a." * 500_000,
+    "jwt-prefixes": "eyJ-" * 250_000,
+    "url-prefixes": "a://b:" * 170_000,
+    "quotes": '"password": "' * 77_000,
+    "docker-logins": "docker login " * 77_000,
+    "curl-users": "curl -u " * 125_000,
+}
+# A real secret every 11 to 35 bytes, all of them redacted: the cost is per secret found (about
+# 20 µs on the reference machine, so 1 to 2 s per MB of these). What matters is that it stays linear:
+# a quadratic walk (values on the line below their key, once) doubles the ratio.
+DENSE = {
+    "secret-kinds": "kind: Secret\ndata:\n  a: b\n" * 10_000,
+    "json-objects": '{"kind":"Secret","data":{"a":"b"}}' * 7_500,
+    # Values on the line below their key: once quadratic (each key copied the rest of the lines).
+    "values-below": "kind: Secret\ndata:\n" + "  k:\n    v\n" * 10_000,
+    "users-values-below": "users:\n" + "  token:\n    v\n" * 8_000,
+}
+
+
+@pytest.mark.parametrize("text", ADVERSARIAL.values(), ids=ADVERSARIAL.keys())
+def test_a_megabyte_of_adversarial_text_takes_under_a_second(text, patterns) -> None:
+    assert len(text) >= 900_000
+    assert _timed(redact, text, patterns) < 1.0
+
+
+@pytest.mark.parametrize("text", DENSE.values(), ids=DENSE.keys())
+def test_dense_secrets_cost_grows_linearly(text, patterns) -> None:
+    once = min(_timed(redact, text, patterns) for _ in range(2))
+    twice = min(_timed(redact, text * 2, patterns) for _ in range(2))
+    assert twice < 2.6 * once
+
+
+def test_a_typical_message_takes_under_five_milliseconds(patterns) -> None:
+    message = "\n".join(case.text for case in DEV)[:4096]
+    redact(message, patterns)                                   # warm the regex cache
+    best = min(_timed(redact, message, patterns) for _ in range(20))
+    assert best < 0.005
+
+
+def _timed(function, *args) -> float:
+    started = time.perf_counter()
+    function(*args)
+    return time.perf_counter() - started
+
+
+def test_the_marks_are_fixed(patterns) -> None:
+    # No length, prefix or suffix of the value (evaluation §5: not even in part).
+    text = redact("password=FAKE-short and password=FAKE-much-longer-value", patterns).text
+    assert re.findall(r"\[REDACTED:[a-z_]+\]", text) == ["[REDACTED:password_assignment]"] * 2
