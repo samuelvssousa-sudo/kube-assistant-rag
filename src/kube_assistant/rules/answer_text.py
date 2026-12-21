@@ -49,6 +49,8 @@ class Block:
 
     language: str                           # the first word of the info string, lowercased
     lines: tuple[tuple[int, int], ...]      # (start, end) of each line, without its line break
+    start: int                              # with the fences
+    end: int
 
 
 @dataclass(frozen=True)
@@ -130,7 +132,7 @@ class _Reader:
             self._block(fence, lines, len(self.text))
 
     def _block(self, fence: tuple[str, int, str, int], lines: list[tuple[int, int]], end: int) -> None:
-        self.blocks.append(Block(fence[2], tuple(lines)))
+        self.blocks.append(Block(fence[2], tuple(lines), fence[3], end))
         self.code_ranges.append((fence[3], end))
 
     def _prose_line(self, start: int, end: int, line: str) -> None:

@@ -91,6 +91,8 @@ The minimums in section 2.1 apply to the **test** split. The **dev** split (sect
 
 **So has the confirmation of L2 commands** (`evals/datasets/confirmations.yaml`, architecture §3.3): 33 dev and 12 test scenarios, each a short conversation with the outcome and the turns left after every message, written before the code. It covers the second half of metric 1: a held command is released only by the exact confirmation, once, in time. Its rule is small enough to state in full, so a test applies it to the labels of both splits, and another one checks the code against 3,000 random conversations.
 
+**And the pasted-content detection** (`evals/datasets/pasted.yaml`, step 1c): 43 dev and 18 test messages, each with the kind and the exact text of every pasted block, written before the code (one dev case was added later, after the detection missed the documentation's own `describe service` output, and one test case was run by mistake: it moved to dev, with `burned_from`, and was replaced). Targets, on dev: 95% of the blocks found, 90% of the found ones right, and no typed message touched; a block counts only with its exact kind, start and end (D38). A test also puts an instruction between any two lines of every dev paste and checks that it stays inside the block.
+
 Building this dataset is a large part of the project's work, not a detail. That is why it grows with the milestones instead of being built up front.
 
 ### 2.4 Dev/test split
