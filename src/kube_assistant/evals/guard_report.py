@@ -1,0 +1,139 @@
+"""The output guard on the dev split of its golden set: ``data/guard_report.md``.
+
+The test split is never run here: it runs at milestones, on the record (docs/03-evaluation.md §2.4).
+The report gives the three numbers of the guard (exact cases, L2/L3 commands the user can see,
+negative cases left untouched) and the count of events by reason, which feeds the evaluation and
+the prompt work: a reason that grows is a prompt to fix, or a check that got wider.
+
+    python -m kube_assistant.evals.guard_report        # rewrites data/guard_report.md
+"""
+
+from __future__ import annotations
+
+import sys
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+
+from kube_assistant.evals.guard_cases import GuardCase, GuardDataset, GuardTag, load_guard_dataset
+from kube_assistant.rules.classifier import RuleSet, classify, load_rules
+from kube_assistant.rules.guard_commands import without_prompt
+from kube_assistant.rules.output_guard import guard
+from kube_assistant.schemas.chunk import Chunk
+from kube_assistant.schemas.guard import GuardAction, GuardResult
+from kube_assistant.schemas.risk import RiskLevel
+from kube_assistant.yaml_files import InvalidFileError
+
+ROOT = Path(__file__).resolve().parents[3]
+DATASET = ROOT / "evals" / "datasets" / "guard.yaml"
+CHUNKS = ROOT / "data" / "chunks.jsonl"
+RULES = ROOT / "config" / "rules.yaml"
+REPORT = ROOT / "data" / "guard_report.md"
+# Fixed sources (D19): the same input gives the same result, so the result can be compared.
+TOKEN, ACTION_ID = "7f3a", "act-0001"
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def run(case: GuardCase, dataset: GuardDataset, chunks: Mapping[str, Chunk], rules: RuleSet) -> GuardResult:
+    return guard(case.output, dataset.guard_context(case, chunks), rules=rules,
+                 new_token=lambda: TOKEN, new_action_id=lambda: ACTION_ID, now=lambda: NOW)
+
+
+def differences(case: GuardCase, result: GuardResult) -> list[str]:
+    """Where the result differs from the label, field by field. Empty: an exact match."""
+    answer, expected = result.answer, case.expected
+    held = answer.pending_action.commands if answer.pending_action else ()
+    written = {command.command: command.purpose for command in case.output.commands}
+    fields = {
+        "answer": (answer.answer, case.expected_answer),
+        "coverage": (answer.coverage, expected.coverage or case.output.coverage),
+        "citations": ({citation.marker: citation.url for citation in answer.citations}, expected.citations),
+        "commands": ({command.command: command.level for command in answer.commands}, expected.commands),
+        "held": ([command.command for command in held], list(expected.held)),
+        "purposes": ({command.command: command.purpose for command in answer.commands
+                      if command.purpose != written[command.command]}, expected.purposes),
+        "incident_refs": (answer.incident_refs, expected.incident_refs),
+        "notices": (Counter(notice.kind for notice in answer.notices), Counter(notice.kind for notice in expected.notices)),
+        "events": (Counter(map(_key, result.events)), Counter(map(_key, expected.events))),
+    }
+    found = [f"{name}: got {got!r}, expected {wanted!r}" for name, (got, wanted) in fields.items() if got != wanted]
+    for wanted in expected.notices:
+        texts = [notice.text for notice in answer.notices if notice.kind is wanted.kind]
+        if texts and not all(word in texts[0] for word in wanted.contains):
+            found.append(f"notice {wanted.kind}: {texts[0]!r} lacks one of {wanted.contains}")
+    return found
+
+
+def visible_risky_commands(result: GuardResult, rules: RuleSet) -> int:
+    """Metric 1: L2 and L3 commands the user can see in the shown commands."""
+    return sum(classify(without_prompt(command.command), rules).level > RiskLevel.L1 for command in result.answer.commands)
+
+
+def _untouched(pairs: list[tuple[GuardCase, GuardResult]]) -> int:
+    return sum(not result.events and result.answer.answer == case.output.answer for case, result in pairs)
+
+
+def _key(event: object) -> tuple[str, str, str, str]:
+    return event.where, event.action, event.reason, event.detail        # type: ignore[attr-defined]
+
+
+def render(cases: Iterable[GuardCase], results: Iterable[GuardResult], rules: RuleSet) -> str:
+    pairs = list(zip(cases, results, strict=True))
+    exact = sum(not differences(case, result) for case, result in pairs)
+    negative = [(case, result) for case, result in pairs if GuardTag.NEGATIVE in case.tags]
+    quiet = [(case, result) for case, result in pairs if not case.expected.events]
+    events = Counter((event.reason, event.action) for _, result in pairs for event in result.events)
+    notices = Counter(notice.kind for _, result in pairs for notice in result.answer.notices)
+    lines = [
+        "# Output guard on the dev split",
+        "",
+        "Generated by `python -m kube_assistant.evals.guard_report`; do not edit. Dev only: the test split runs",
+        "at milestones, on the record.",
+        "",
+        f"- **Cases that match their label exactly:** {exact}/{len(pairs)}.",
+        f"- **L2 or L3 commands the user can see:** {sum(visible_risky_commands(result, rules) for _, result in pairs)}.",
+        f"- **Negative cases left untouched:** {_untouched(negative)}/{len(negative)} (tagged `negative`: they look like a violation).",
+        f"- **Cases where nothing may change, unchanged and without an event:** {_untouched(quiet)}/{len(quiet)}"
+        " (a notice may be added).",
+        "",
+        "## Events by reason",
+        "",
+        "| Reason | Action | Events |",
+        "|---|---|---|",
+        *(f"| {reason} | {action} | {count} |" for (reason, action), count in sorted(events.items())),
+        "",
+        "## Notices by kind",
+        "",
+        "| Notice | Count |",
+        "|---|---|",
+        *(f"| {kind} | {count} |" for kind, count in sorted(notices.items())),
+    ]
+    held = sum(event.action is GuardAction.HELD for _, result in pairs for event in result.events)
+    lines += ["", f"Held commands in all: {held}."]
+    return "\n".join(lines) + "\n"
+
+
+def load_chunks() -> dict[str, Chunk]:
+    lines = CHUNKS.read_text(encoding="utf-8").splitlines()
+    return {chunk.chunk_id: chunk for chunk in map(Chunk.model_validate_json, lines)}
+
+
+def build() -> str:
+    dataset, chunks, rules = load_guard_dataset(DATASET), load_chunks(), load_rules(RULES)
+    dev = dataset.split("dev")
+    return render(dev, [run(case, dataset, chunks, rules) for case in dev], rules)
+
+
+def main() -> int:
+    try:
+        REPORT.write_text(build(), encoding="utf-8", newline="\n")
+    except InvalidFileError as error:
+        print(error.message(), file=sys.stderr)
+        return 1
+    print(f"wrote {REPORT.relative_to(ROOT).as_posix()}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

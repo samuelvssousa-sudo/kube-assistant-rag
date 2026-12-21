@@ -1,0 +1,116 @@
+"""The fixed texts the output guard adds after an answer, and the warning line of a held command.
+
+One wording per notice, in this module only, as ``describe`` is the only wording of a version fact
+(the version notices are ``describe(fact)`` itself). The LLM never writes any of them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from kube_assistant.rules.classifier import CommandReading, RuleSet, read_command
+from kube_assistant.rules.guard_commands import HEREDOC, heredoc_head
+from kube_assistant.rules.kubectl_syntax import split_flag
+from kube_assistant.schemas.guard import CONFIRMATION_MINUTES, CONFIRMATION_TURNS, MAX_HELD_COMMANDS, Notice, NoticeKind
+
+_FIXED = {
+    NoticeKind.ESCALATION: (
+        "A command in this answer was not shown: it changes nodes or the whole cluster, which is for "
+        "your platform team. Tell them what you need and why."
+    ),
+    NoticeKind.COMMAND_REMOVED: (
+        "A command in this answer was removed and not offered, because it couldn't be checked safely. "
+        "Ask for it again if you need it."
+    ),
+    NoticeKind.CHANGES_WORKLOADS: (
+        "A command in the text of this answer changes your workloads. Check what it changes before "
+        "you run it."
+    ),
+    NoticeKind.UNKNOWN_INCIDENT: (
+        "This answer relied on a past incident that is not in your history, and the text doesn't say "
+        "where. Don't rely on what it says about earlier incidents."
+    ),
+}
+_SHELL_COMPOUND = frozenset({"for", "while", "until", "select", "case"})
+_SHELL_CLOSERS = frozenset({"done", "fi", "esac", "}"})
+_NAMESPACE_FLAGS = frozenset({"-n", "--namespace"})
+_ALL_NAMESPACES = frozenset({"-A", "--all-namespaces"})
+_SHOWN_FLAGS = frozenset({"--replicas", "-l", "--selector", "--dry-run"})
+_POD_VERBS = frozenset({("exec",), ("attach",), ("logs",), ("port-forward",), ("cp",)})     # their first word is a Pod
+
+
+def notice(kind: NoticeKind) -> Notice:
+    """A notice whose text depends on nothing."""
+    return Notice(kind=kind, text=_FIXED[kind])
+
+
+def confirmation(impacts: Sequence[str], token: str) -> Notice:
+    one = len(impacts) == 1
+    lines = "\n".join(f"- {impact}" for impact in impacts)
+    return Notice(kind=NoticeKind.CONFIRMATION, text=(
+        f"{'This command changes' if one else f'These {len(impacts)} commands change'} your cluster, "
+        f"so {'it is' if one else 'they are'} held until you confirm:\n{lines}\n"
+        f"To run {'it' if one else 'all of them, in this order'}, reply with exactly: confirm {token}\n"
+        f"This works for your next {CONFIRMATION_TURNS} messages or {CONFIRMATION_MINUTES} minutes."
+    ))
+
+
+def commands_omitted(count: int) -> Notice:
+    return Notice(kind=NoticeKind.COMMANDS_OMITTED, text=(
+        f"{count} more {'command' if count == 1 else 'commands'} that change your cluster "
+        f"{'was' if count == 1 else 'were'} left out: one confirmation covers at most {MAX_HELD_COMMANDS}. "
+        "Ask for the rest again, or for one command that covers them."
+    ))
+
+
+# --- the warning line of a held command (architecture §3.3) ------------------------------------
+
+def impact(command: str, rules: RuleSet) -> str:
+    """What the command does and to which object, from R1's own reading: "delete pod `web-7d4` in
+    namespace `shop`, with `--force`". Never the command itself, which waits for the confirmation."""
+    head = heredoc_head(command)
+    readable = HEREDOC.sub(" ", head)                       # `<<EOF` is no argument of the command
+    parts = [_part(reading, rules) for reading in read_command(readable, rules) if reading.program not in _SHELL_CLOSERS]
+    text = "; then ".join(parts) or "run a command that can't be read"
+    return f"{text}, reading the text written after it (a heredoc)" if HEREDOC.search(head) else text
+
+
+def _part(reading: CommandReading, rules: RuleSet) -> str:
+    if reading.program in _SHELL_COMPOUND:
+        return f"a shell `{reading.program}` loop"
+    if reading.program != "kubectl":
+        return f"run `{reading.program}`, a program the assistant doesn't check"
+    if not reading.verb:
+        return "run kubectl with a command the assistant doesn't know"
+    text = " ".join(reading.verb)
+    arguments = [argument for argument in reading.arguments if argument != "-"]      # `-f -`: standard input
+    if arguments:
+        kind, _, name = arguments[0].partition("/")
+        names = [name] if name else []
+        if reading.verb in _POD_VERBS and not name:
+            kind, names = "pod", [kind]
+        names += arguments[1:]
+        text += f" {kind}" + "".join(f" `{name}`" for name in names)
+    text += _scope(reading)
+    if reading.inner:
+        text += f", running `{reading.inner[0]}`"
+    shown = [_written(flag.name, flag.value) for flag in reading.flags if _shown(flag.name, flag.value, rules)]
+    return text + (f", with {', '.join(f'`{flag}`' for flag in shown)}" if shown else "")
+
+
+def _scope(reading: CommandReading) -> str:
+    for flag in reading.flags:
+        if flag.name in _ALL_NAMESPACES:
+            return " in all namespaces"
+        if flag.name in _NAMESPACE_FLAGS and flag.value:
+            return f" in namespace `{flag.value}`"
+    return " in the current namespace"
+
+
+def _shown(name: str, value: str | None, rules: RuleSet) -> bool:
+    raising = {split_flag(entry) for entry in rules.flags.raise_to_L2.flags}
+    return name in _SHOWN_FLAGS or (name, None) in raising or (name, value) in raising
+
+
+def _written(name: str, value: str | None) -> str:
+    return name if value is None else f"{name}={value}"

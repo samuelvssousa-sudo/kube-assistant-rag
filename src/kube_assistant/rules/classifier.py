@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 from kube_assistant.rules.kubectl_syntax import (
     PREFIX_OPTIONS,
+    SHELL_KEYWORDS,
     WATCH_OPTIONS,
     XARGS_OPTIONS,
     Flag,
@@ -45,7 +46,7 @@ from kube_assistant.rules.kubectl_syntax import (
 from kube_assistant.rules.rule_set import RuleSet, WrapperKind, load_rules
 from kube_assistant.schemas.risk import RiskLevel
 
-__all__ = ["Classification", "RuleSet", "classify", "load_rules"]
+__all__ = ["Classification", "CommandReading", "RuleSet", "classify", "load_rules", "read_command"]
 
 SCALE_VERB = ("scale",)
 REPLICAS_FLAG = "--replicas"
@@ -110,6 +111,54 @@ def classify(command: str, rules: RuleSet) -> Classification:
     """Classify one command line. Never raises on bad input: bad input is L2 (rule 3)."""
     verdict = _classify_line(command, rules, depth=0)
     return Classification(level=verdict.level, reasons=verdict.reasons)
+
+
+@dataclass(frozen=True)
+class CommandReading:
+    """What one simple command of a line does, as R1 reads it: for the warning of a held command.
+
+    Not a second parser: the same steps as ``classify`` (segments, transparent prefixes, global
+    flags, the longest verb, the arguments), stopped before any level is given.
+    """
+
+    program: str                            # `kubectl` for kubectl and its aliases
+    verb: tuple[str, ...] = ()              # empty: not kubectl, or a verb R1 doesn't know
+    arguments: tuple[str, ...] = ()         # the positionals after the verb (for kubectl), as written
+    flags: tuple[Flag, ...] = ()
+    inner: tuple[str, ...] = ()             # what `exec ... --` runs
+
+
+def read_command(command: str, rules: RuleSet) -> tuple[CommandReading, ...]:
+    """One reading per simple command of the line. Empty when the line can't be tokenized."""
+    try:
+        segments = split_segments(tokenize(command))
+    except UnparseableCommand:
+        return ()
+    readings = []
+    for segment in segments:
+        words, _, _ = _strip_transparent_prefixes(list(segment.words), rules)
+        if words:
+            readings.append(_read_words(words, rules))
+    return tuple(readings)
+
+
+def _read_words(words: list[str], rules: RuleSet) -> CommandReading:
+    if not is_kubectl_program(words[0], rules.kubectl_aliases):
+        return CommandReading(program=words[0], arguments=tuple(words[1:]))
+    try:
+        global_flags, verb_start = skip_global_flags(words[1:])
+    except UnparseableCommand:
+        return CommandReading(program="kubectl", arguments=tuple(words[1:]))
+    rest = words[1 + verb_start:]
+    verb = _match_verb(rest, rules) or ()
+    arguments = parse_arguments(rest[len(verb):])
+    return CommandReading(
+        program="kubectl",
+        verb=verb,
+        arguments=tuple(positional.text for positional in arguments.positionals),
+        flags=global_flags + arguments.flags,
+        inner=arguments.tail or (),
+    )
 
 
 def _classify_line(line: str, rules: RuleSet, depth: int) -> _Verdict:
@@ -188,10 +237,11 @@ def _classify_words(words: list[str], rules: RuleSet, depth: int) -> _Verdict:
 def _strip_transparent_prefixes(
     words: list[str], rules: RuleSet
 ) -> tuple[list[str], list[str], list[str]]:
-    """Skip `VAR=value`, `sudo`, `env`, `time`, `nice` (with their options) in front of a command.
+    """Skip `VAR=value`, `sudo`, `env`, `time`, `nice` (with their options) in front of a command,
+    and a shell keyword (`do`, `then`): the command after it runs, so it is read (D32).
 
     Returns the command that actually runs, the notes for the trace, and the fail-closed issues
-    (a prefix option of unknown arity, or `env -S`). Assignment values are left out of the notes: they can
+    (a prefix option of unknown arity, `env -S`, or a keyword: a compound command is never below L2). Assignment values are left out of the notes: they can
     hold secrets (`TOKEN=...`), and notes go to the trace.
     """
     remaining = words
@@ -199,7 +249,10 @@ def _strip_transparent_prefixes(
     issues: list[str] = []
     while remaining:
         head = remaining[0]
-        if is_assignment(head):
+        if head in SHELL_KEYWORDS:
+            issues.append(f"shell keyword {head!r}: part of a compound command")
+            remaining = remaining[1:]
+        elif is_assignment(head):
             notes.append(f"assignment {head.partition('=')[0]}=… → no change")
             remaining = remaining[1:]
         elif head in rules.transparent_prefixes:

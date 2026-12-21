@@ -297,6 +297,9 @@ PREFIX_OPTIONS: dict[str, ProgramOptions] = {
     ),
 }
 
+# Words that open or continue a compound command (`for x in a; do kubectl delete ns $x; done`). The
+# command after one still runs, so it is read; the keyword itself puts a floor (D32).
+SHELL_KEYWORDS = frozenset({"do", "then", "else", "elif", "if", "while", "until", "!", "{"})
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 _NUMERIC_OPTION = re.compile(r"--?\d+")
 KUBECTL = "kubectl"
