@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 import yaml
 from pydantic import ValidationError
-from test_secret_dataset import DATASET, windows
-from timing import GROWTH_BOUND, growth, relative, timed
+from test_secret_dataset import DATASET
+from timing import GROWTH_BOUND, growth, relative
 
+from kube_assistant.evals.secret_cases import leaked
 from kube_assistant.rules.secrets import SecretPatterns, load_secret_patterns, redact
 from kube_assistant.schemas.secret import SecretFinding
 from kube_assistant.yaml_files import InvalidFileError
@@ -36,9 +37,7 @@ def test_the_redaction_matches_the_label(case, patterns) -> None:
 
 @dev_case
 def test_no_seeded_secret_leaks(case, patterns) -> None:
-    text = redact(case.text, patterns).text
-    for secret in case.secrets:
-        assert not [piece for piece in windows(secret) if piece in text], secret
+    assert leaked(case.secrets, redact(case.text, patterns).text) == []
 
 
 @dev_case
@@ -168,11 +167,17 @@ def test_dense_secrets_cost_grows_linearly(text, patterns) -> None:
     assert growth(lambda value: redact(value, patterns), text, text * 4) < GROWTH_BOUND
 
 
-def test_a_typical_message_takes_under_five_milliseconds(patterns) -> None:
+def test_a_message_with_secrets_costs_about_as_much_as_ordinary_text(patterns) -> None:
+    # 4 KB with 11 secrets: 1.2 to 2.6 times 4 KB of ordinary text when measured, on a busy CPU too. One
+    # call takes a millisecond or two, which is mostly noise, so each measurement is of ten.
     message = "\n".join(case.text for case in DEV)[:4096]
-    redact(message, patterns)                                   # warm the regex cache
-    best = min(timed(redact, message, patterns) for _ in range(20))
-    assert best < 0.005
+    assert redact(message, patterns).findings
+
+    def ten_times(text: str) -> None:
+        for _ in range(10):
+            redact(text, patterns)
+
+    assert relative(ten_times, message, ORDINARY[:len(message)], runs=5) < 5
 
 
 def test_the_marks_are_fixed(patterns) -> None:

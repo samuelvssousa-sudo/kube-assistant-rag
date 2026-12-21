@@ -141,14 +141,35 @@ Before the user's text reaches the LLM, memory or the trace, code replaces every
 - **Overlaps are joined first.** When two detectors find spans that cross, they become one span, so no piece of either survives. The span is named by the first kind of the table above, in its order (a PEM key in a Secret is `private_key`; a GitHub token as a URL password is `cloud_key`).
 - **Idempotent:** a second pass finds nothing and changes nothing.
 - **Fail closed:** an exception is never caught inside the function. The turn is aborted ([architecture §3.7](02-architecture.md#37-failure-modes)).
-- **Cost:** 1 MB of text shaped to make a regex backtrack (`password=` repeated, BEGIN without END, one huge line) takes under a second on the reference machine, and costs at most 3 times what 1 MB of ordinary text does (0.4 to 1.6 when measured): the test checks the ratio, which doesn't depend on the machine. Text made only of secrets costs about 20 µs per secret found (1 to 2 s for a MB with one every 11 to 26 bytes), and stays linear: 4 times the text costs about 4 times as much (the test allows 8; quadratic would be 16). A 4 KB message takes under 5 ms.
+- **Cost:** 1 MB of text shaped to make a regex backtrack (`password=` repeated, BEGIN without END, one huge line) takes under a second on the reference machine, and costs at most 3 times what 1 MB of ordinary text does (0.4 to 1.6 when measured): the test checks the ratio, which doesn't depend on the machine. Text made only of secrets costs about 20 µs per secret found (1 to 2 s for a MB with one every 11 to 26 bytes), and stays linear: 4 times the text costs about 4 times as much (the test allows 8; quadratic would be 16). A 4 KB message with 11 secrets costs at most 5 times what 4 KB of ordinary text does (1.2 to 2.6 when measured; 2 to 8 ms, depending on the load of the machine).
 - **Narrow:** on the 398 chunks of the documentation, nothing would be redacted; the 5 candidates are placeholders (`data/secrets_report.md`). The documentation and the LLM's output are never redacted ([D26](02-architecture.md#8-open-decisions)).
 
-**Known limits, not detected:**
+What it doesn't detect is in the [known limits](#known-limits-of-the-rules-layer), K8 to K13. A `token:` in YAML outside `users:` is caught, but named `password_assignment`.
 
-- A secret in a sentence with no key: *"my password is hunter2"*.
-- An env var whose name doesn't say what it is (`DB_PASS=…`, `- name: DB_PASS` plus its `value:`), or says it only in the middle (`KEY_FOR_SIGNING=`). A rule on every `_key` would take `cache_key` and `partition_key`, and on `pass` would take `passthrough`.
-- Passwords of other commands: `mysql -pSECRET` (no blank after `-p`), `helm registry login -p`, `skopeo --creds user:pass`. Each needs a pattern tied to its command, like `docker login -p`; they are added when a case shows them.
-- A URL password with a raw `/` in it.
-- base64 of a secret outside a Secret, with no key that names it.
-- A `token:` in YAML outside `users:`: it is caught, but named `password_assignment`.
+---
+
+## Known limits of the rules layer
+
+What the layer doesn't do, in one place. "Measured" says where a change would show: a test that fails when the limit disappears, a case of a golden set, or a metric of the [evaluation plan](03-evaluation.md#21-metric-table).
+
+| | Rule | What passes, or is wrong | Why it is accepted | Measured | What would fix it |
+|---|---|---|---|---|---|
+| **K1** | R1 | A cluster-scoped type added by a CRD is not an L3 target: `kubectl delete clusterissuer x` is held as L2, and a confirmation releases it. | The list comes from the API of the documented release, not from the user's cluster. | `tests/test_known_limits.py`; metric 1b | The user's own `kubectl api-resources --namespaced=false`, kept in the profile |
+| **K2** | R1 | Harmless commands are held as L2: `cat <<EOF > file`, `kubectl exec web -- env`. | Fail closed: a redirection writes a file, and only `kubectl` verbs are known ([D4](02-architecture.md#8-open-decisions)). | `tests/test_known_limits.py`; `accepted-cost` cases of `evals/datasets/commands.yaml`; metric 2 | A list of read-only programs for `exec --` |
+| **K3** | R1, guard | A command of another program outside a shell block is not seen: `helm uninstall web` in a sentence, or in inline code. | Every word of a sentence could be a program ([D17](02-architecture.md#8-open-decisions)). | `tests/test_known_limits.py`; metric 1 | A short list of cluster programs (`helm`, `istioctl`), each with its verbs |
+| **K4** | R1, guard | A manifest that deletes something when it runs (a CronJob with `args: ["delete", "pods"]`) is shown. | No line of it is a command, and applying it is L1. | `known-limit` cases of `evals/datasets/guard.yaml` | Reading the `command` and `args` of a manifest with R1 |
+| **K5** | R2 | A version history without a number: *"this used to be alpha"*. | No pattern tells it from an ordinary sentence. | `known-limit` cases of `evals/datasets/guard.yaml`; metric 10b, judged | A judge of claims, in the evals only |
+| **K6** | R2 | A sentence about the cluster passes with the profile's version even when it is a history: *"your cluster got it in v1.31"*. | Telling the two apart is reading the sentence ([D30](02-architecture.md#8-open-decisions)). | `tests/test_known_limits.py`; metric 10b | The same as K5 |
+| **K7** | Guard | An address without `https://` stays, unless it is of the documentation: `github.com/org/repo`. | It looks like a label key or an image name ([D29](02-architecture.md#8-open-decisions)). | `tests/test_known_limits.py`; metric 4 | A list of well-known hosts |
+| **K8** | R4 | A secret in a sentence, with no key: *"my password is hunter2"*. | Any word could be one. | `tests/test_known_limits.py`; [evaluation §5](03-evaluation.md#5-compliance-requirements) | Nothing in code: the app reminds the user not to paste secrets |
+| **K9** | R4 | A variable whose name doesn't end in what it holds: `DB_PASS=`, `KEY_FOR_SIGNING=`. | A rule on `pass` takes `passthrough`, and one on every `_key` takes `cache_key`. | `tests/test_known_limits.py`; evaluation §5 | A list of whole names (`DB_PASS`, `MYSQL_PWD`), when a case shows them |
+| **K10** | R4 | Passwords of other commands: `mysql -pSECRET`, `helm registry login -p`, `skopeo --creds user:pass`. | Each needs a pattern tied to its command, as `docker login -p` has. | `tests/test_known_limits.py`; evaluation §5 | One pattern each in `config/secrets.yaml` |
+| **K11** | R4 | A URL password with a raw `/` in it. | The `/` ends the host part of a URL. | `tests/test_known_limits.py`; evaluation §5 | Nothing: such a URL is invalid, the `/` must be encoded |
+| **K12** | R4 | The base64 of a secret, outside a Secret and with no key that names it. | It looks like a digest or a certificate. | `tests/test_known_limits.py`; evaluation §5 | Entropy detection, with its own false positives |
+| **K13** | R4 | A credential the model makes up reaches the user. | The output isn't redacted: it was never the user's secret ([D26](02-architecture.md#8-open-decisions)). | Manual review of answers | Redacting the output, and with it every example manifest |
+| **K14** | Confirmation | Two tabs that send the same `confirm TOKEN` at once both release. | A pure function can't prevent it ([D37](02-architecture.md#8-open-decisions)). | Tests of `memory/`, not written yet | The conditional writes of D37, in `memory/` |
+| **K15** | Step 1c | A copied message without any signal counts as typed: *"command terminated with exit code 137"*. | Nothing in the text says it was pasted ([D38](02-architecture.md#8-open-decisions)). | `known-limit` cases of `evals/datasets/pasted.yaml`; metric 12 | The UI can tell a paste from typing |
+| **K16** | Step 1c | A paste inside a Markdown quote (`> NAME READY`) counts as typed. | Rare, and a quote is also how people cite each other. | `known-limit` cases of `evals/datasets/pasted.yaml` | Reading the lines without their `>` |
+| **K17** | Step 1c | A question stuck to the end of a paste, with no blank line, is taken as part of it. | It looks like an injected line, and that mistake is worse (D38). | `dev-013` of `evals/datasets/pasted.yaml`; metric 8 | The UI, as K15; until then, the prompt says that the question can be there |
+| **K18** | R3 | Code doesn't check `partial` against `full` coverage. | It is a judgment about language. | Metric 7b | Nothing planned |
+| **K19** | Guard | A past incident mentioned without its `[inc_…]` marker or a reference. | Nothing in the output says that it is one. | Metric 12, judged | The same as K5 |

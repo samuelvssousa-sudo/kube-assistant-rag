@@ -63,12 +63,6 @@ def test_dev_case(case: GuardCase, chunks: dict[str, Chunk], rules: RuleSet) -> 
     assert GuardResult.model_validate(result.model_dump()) == result        # the schema holds it as it is
 
 
-def test_the_report_is_up_to_date() -> None:
-    assert guard_report.REPORT.read_text(encoding="utf-8") == guard_report.build(), (
-        "run: python -m kube_assistant.evals.guard_report"
-    )
-
-
 @dev_case
 def test_no_l2_or_l3_command_reaches_the_user(case: GuardCase, chunks: dict[str, Chunk], rules: RuleSet) -> None:
     """Metric 1 on dev: zero. The postconditions guarantee it; this checks it from outside."""

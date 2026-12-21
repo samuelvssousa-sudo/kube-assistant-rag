@@ -87,13 +87,17 @@ def load_reviews(path: Path = REVIEW) -> tuple[Review, ...]:
     return load_yaml_model(path, ReviewFile).reviews
 
 
+def build() -> str:
+    chunks = load_chunks()
+    return render(len(chunks), candidates(chunks, load_secret_patterns(CONFIG)), load_reviews())
+
+
 def main() -> int:
     try:
-        chunks, patterns, reviews = load_chunks(), load_secret_patterns(CONFIG), load_reviews()
+        REPORT.write_text(build(), encoding="utf-8", newline="\n")
     except InvalidFileError as error:
         print(f"error: invalid file: {error.message(relative_to=ROOT)}", file=sys.stderr)
         return 1
-    REPORT.write_text(render(len(chunks), candidates(chunks, patterns), reviews), encoding="utf-8", newline="\n")
     print(f"wrote {REPORT.relative_to(ROOT).as_posix()}")
     return 0
 
