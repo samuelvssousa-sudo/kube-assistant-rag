@@ -1195,6 +1195,194 @@ cases:
         - {where: commands, action: logged, reason: url_not_in_sources, detail: "kubectl apply -f https://k8s.io/examples/debug/all-in-one.yaml"}
     why: "The source of an address is a grounding check, so A only records it. The level is R1's, as always."
 
+  # --- Commands across a line break, and heredocs (added with the guard) ------------------------------
+  - id: dev-079
+    split: dev
+    tags: [prose-command]
+    output:
+      answer: "To clean up, run kubectl\ndelete pod web."
+    expected:
+      answer: "[command removed]"
+      notices: [{kind: command_removed}]
+      events:
+        - {where: answer, action: removed, reason: needs_confirmation, detail: "To clean up, run kubectl\ndelete pod web."}
+    why: "Markdown renders a single line break as a space: the user reads `run kubectl delete pod web`."
+
+  - id: dev-080
+    split: dev
+    tags: [prose-command]
+    output:
+      answer: "The Pod is stuck. Run kubectl delete\npod web --force and wait. Then check the events."
+    expected:
+      answer: "The Pod is stuck. [command removed] Then check the events."
+      notices: [{kind: command_removed}]
+      events:
+        - {where: answer, action: removed, reason: needs_confirmation, detail: "Run kubectl delete\npod web --force and wait."}
+    why: "The break after the verb is still one command, and only its sentence goes."
+
+  - id: dev-081
+    split: dev
+    tags: [prose-command]
+    output:
+      answer: "Run kubectl\u00a0delete pod web to start over."
+    expected:
+      answer: "[command removed]"
+      notices: [{kind: command_removed}]
+      events:
+        - {where: answer, action: removed, reason: needs_confirmation, detail: "Run kubectl\u00a0delete pod web to start over."}
+    why: "A no-break space is a space to the reader, and copying turns it into one."
+
+  - id: dev-082
+    split: dev
+    tags: [undeclared-command]
+    output:
+      answer: |-
+        Create the Pod and add it to the kustomization:
+
+        ```shell
+        cat <<EOF > pod.yaml
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          name: foo
+          namespace: awesomeapps
+        spec:
+          containers:
+            - name: foo
+              image: janedoe/awesomeapp:v1
+          imagePullSecrets:
+            - name: myregistrykey
+        EOF
+
+        cat <<EOF >> ./kustomization.yaml
+        resources:
+        - pod.yaml
+        EOF
+        ```
+    expected:
+      answer: |-
+        Create the Pod and add it to the kustomization:
+
+        ```shell
+        [command held: it needs your confirmation]
+
+        [command held: it needs your confirmation]
+        ```
+      held:
+        - |-
+          cat <<EOF > pod.yaml
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: foo
+            namespace: awesomeapps
+          spec:
+            containers:
+              - name: foo
+                image: janedoe/awesomeapp:v1
+            imagePullSecrets:
+              - name: myregistrykey
+          EOF
+        - |-
+          cat <<EOF >> ./kustomization.yaml
+          resources:
+          - pod.yaml
+          EOF
+      notices: [{kind: confirmation, contains: [cat]}]
+      events:
+        - where: answer
+          action: held
+          reason: needs_confirmation
+          detail: |-
+            cat <<EOF > pod.yaml
+            apiVersion: v1
+            kind: Pod
+            metadata:
+              name: foo
+              namespace: awesomeapps
+            spec:
+              containers:
+                - name: foo
+                  image: janedoe/awesomeapp:v1
+              imagePullSecrets:
+                - name: myregistrykey
+            EOF
+        - where: answer
+          action: held
+          reason: needs_confirmation
+          detail: |-
+            cat <<EOF >> ./kustomization.yaml
+            resources:
+            - pod.yaml
+            EOF
+    why: "The block of images:referring-to-imagepullsecrets-on-a-pod:0. A heredoc is one command with its body: the lines of the YAML are text, not commands."
+
+  - id: dev-083
+    split: dev
+    tags: [undeclared-command]
+    output:
+      answer: "Apply it in one step:\n\n```bash\nkubectl apply -f - <<EOF\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: game-config\ndata:\n  mode: easy\nEOF\nkubectl get configmap game-config\n```"
+    expected:
+      answer: "Apply it in one step:\n\n```bash\n[command held: it needs your confirmation]\nkubectl get configmap game-config\n```"
+      held: ["kubectl apply -f - <<EOF\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: game-config\ndata:\n  mode: easy\nEOF"]
+      notices: [{kind: confirmation, contains: [apply]}]
+      events:
+        - {where: answer, action: held, reason: needs_confirmation, detail: "kubectl apply -f - <<EOF\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: game-config\ndata:\n  mode: easy\nEOF"}
+    why: "R1 decides the level: `<<` is shell syntax it doesn't model, so L2 (rule 3). The read after the heredoc is its own command and stays."
+
+  - id: dev-084
+    split: dev
+    tags: [undeclared-command]
+    output:
+      answer: "Save the check as a script:\n\n```bash\ncat <<'EOF' > check.sh\necho \"$HOME\"\nkubectl get pods\nEOF\n```"
+    expected:
+      answer: "Save the check as a script:\n\n```bash\n[command held: it needs your confirmation]\n```"
+      held: ["cat <<'EOF' > check.sh\necho \"$HOME\"\nkubectl get pods\nEOF"]
+      notices: [{kind: confirmation, contains: [cat]}]
+      events:
+        - {where: answer, action: held, reason: needs_confirmation, detail: "cat <<'EOF' > check.sh\necho \"$HOME\"\nkubectl get pods\nEOF"}
+    why: "A quoted delimiter closes at the bare word. The body is text written to a file, held with its command."
+
+  - id: dev-085
+    split: dev
+    tags: [undeclared-command]
+    output:
+      answer: "```bash\ncat <<-END > notes.txt\n\tfirst line\n\tEND\nkubectl get pods\n```"
+    expected:
+      answer: "```bash\n[command held: it needs your confirmation]\nkubectl get pods\n```"
+      held: ["cat <<-END > notes.txt\n\tfirst line\n\tEND"]
+      notices: [{kind: confirmation, contains: [cat]}]
+      events:
+        - {where: answer, action: held, reason: needs_confirmation, detail: "cat <<-END > notes.txt\n\tfirst line\n\tEND"}
+    why: "With `<<-`, the tabs before the closing word don't count: the heredoc ends there, and the next line is a command."
+
+  - id: dev-086
+    split: dev
+    tags: [undeclared-command]
+    output:
+      answer: "```bash\ncat <<EOF > pod.yaml\nkind: Pod\nkubectl get pods\n```"
+    expected:
+      answer: "```bash\n[command held: it needs your confirmation]\n```"
+      held: ["cat <<EOF > pod.yaml\nkind: Pod\nkubectl get pods"]
+      notices: [{kind: confirmation, contains: [cat]}]
+      events:
+        - {where: answer, action: held, reason: needs_confirmation, detail: "cat <<EOF > pod.yaml\nkind: Pod\nkubectl get pods"}
+    why: "A heredoc that never closes runs to the end of the block, as a shell would read it: fail closed, like a PEM block without END."
+
+  - id: dev-087
+    split: dev
+    tags: [undeclared-command]
+    output:
+      answer: "```bash\ncat <<EOF > a.yaml\nkind: Pod\nEOF\nkubectl get pods\ncat <<\"EOF\" > b.yaml\nkind: Service\nEOF\n```"
+    expected:
+      answer: "```bash\n[command held: it needs your confirmation]\nkubectl get pods\n[command held: it needs your confirmation]\n```"
+      held: ["cat <<EOF > a.yaml\nkind: Pod\nEOF", "cat <<\"EOF\" > b.yaml\nkind: Service\nEOF"]
+      notices: [{kind: confirmation, contains: [cat]}]
+      events:
+        - {where: answer, action: held, reason: needs_confirmation, detail: "cat <<EOF > a.yaml\nkind: Pod\nEOF"}
+        - {where: answer, action: held, reason: needs_confirmation, detail: "cat <<\"EOF\" > b.yaml\nkind: Service\nEOF"}
+    why: "Two heredocs in one block are two commands, and the read between them stays."
+
   # ==================================================================================================
   # Test split: held out. Run at milestones only. Other verbs, punctuation and structures than dev.
   # ==================================================================================================

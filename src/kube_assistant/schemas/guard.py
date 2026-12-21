@@ -20,7 +20,8 @@ from kube_assistant.schemas.version_fact import VersionFact
 from kube_assistant.strict_model import StrictModel
 
 MAX_HELD_COMMANDS = 5               # per pending action (§3.3)
-CONFIRMATION_TURNS = 3              # user turns a pending action waits, or 10 minutes (D20)
+CONFIRMATION_TURNS = 3              # user turns a pending action waits, or CONFIRMATION_MINUTES (D20)
+CONFIRMATION_MINUTES = 10
 
 
 # --- input -------------------------------------------------------------------------------------
@@ -190,6 +191,13 @@ class GuardEvent(StrictModel):
     reason: GuardReason
     detail: str = Field(min_length=1)       # exactly what the LLM wrote there
     explanation: tuple[str, ...] = ()       # for a command: the reasons of the R1 classifier
+
+
+class GuardResult(StrictModel):
+    """What step 8 returns: the answer for the user, and the events for the trace, by position."""
+
+    answer: GuardedAnswer
+    events: tuple[GuardEvent, ...]
 
 
 # What the user reads where something was taken out of a text. A redaction is never silent.

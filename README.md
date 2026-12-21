@@ -4,8 +4,8 @@ A Kubernetes assistant for application developers who are not cluster specialist
 in the official documentation (RAG), with deterministic safety rules for the commands it suggests.
 It only suggests commands; it never runs them or connects to a cluster.
 
-> **Status: in development.** The command risk classifier, the documentation ingestion and the
-> retrieval work. Memory, the LLM layer and the chat interface are not built yet, so the assistant
+> **Status: in development.** The command risk classifier, the documentation ingestion, the
+> retrieval, the version facts, the secret redaction and the output guard work. Memory, the LLM layer and the chat interface are not built yet, so the assistant
 > can't answer questions for now.
 
 ## Development
@@ -71,6 +71,15 @@ The hybrid is level with embeddings alone on the whole set, and ahead of each se
 (13 of 17 against 11, with the labels as first written). The reasons are decisions D12 to D16 in the
 [architecture](docs/02-architecture.md). The [full report](data/retrieval_report.md) has the failed
 questions, each with a verdict.
+
+## Output guard
+
+The guard turns the model's output into the only answer the user sees: it holds commands that need a
+confirmation, escalates cluster-admin ones, and removes made-up links, sources, versions and incidents.
+On the dev split of its golden set (87 hand-written outputs): **87/87 match their label exactly, no L2
+or L3 command reaches the user, and the 22 negative cases (outputs that only look like a violation)
+are left untouched.** These are dev numbers, so they are optimistic; the 30 test cases run at a
+milestone. The [report](data/guard_report.md) counts the events by reason.
 
 ## Documentation
 

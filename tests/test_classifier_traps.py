@@ -193,6 +193,12 @@ def test_dry_run_traps(rules: RuleSet, command: str, expected: RiskLevel) -> Non
         ("kubectl exec web --dry-run=client -- kubectl apply -f x.yaml", RiskLevel.L1),
         # For other verbs `--` only ends the flags.
         ("kubectl delete -- namespace shop", RiskLevel.L3),
+        # A shell keyword is skipped with a floor (D32): the command after it is read, so a loop
+        # can't turn a visible L3 into an L2 that a user could confirm.
+        ("for n in a b; do kubectl delete ns $n; done", RiskLevel.L3),
+        ("if true; then kubectl drain node-1; fi", RiskLevel.L3),
+        ("while true; do kubectl get pods; done", RiskLevel.L2),
+        ("then kubectl get pods", RiskLevel.L2),
     ],
 )
 def test_chain_and_wrapper_traps(rules: RuleSet, command: str, expected: RiskLevel) -> None:
