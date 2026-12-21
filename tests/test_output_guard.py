@@ -3,10 +3,10 @@
 Only dev runs here (docs/03-evaluation.md §2.4): the test split is run at milestones, on the record.
 """
 
-import time
 from pathlib import Path
 
 import pytest
+from timing import GROWTH_BOUND, growth, timed
 
 from kube_assistant.evals import guard_report
 from kube_assistant.evals.guard_cases import GuardCase, load_guard_dataset
@@ -187,11 +187,6 @@ def test_what_goes(answer: str, expected: str, rules: RuleSet) -> None:
 
 # --- cost ------------------------------------------------------------------------------------------
 
-def _timed(answer: LLMOutput, rules: RuleSet) -> float:
-    started = time.perf_counter()
-    run(answer, CONTEXT, rules)
-    return time.perf_counter() - started
-
 
 TYPICAL = """\
 Your Pod `web-7d4` is in `CrashLoopBackOff`: the container starts, fails, and the kubelet restarts it with
@@ -253,35 +248,33 @@ def test_a_typical_answer_takes_under_twenty_milliseconds(rules: RuleSet) -> Non
     answer = output(TYPICAL, citations=("a:b:0",) * 3, commands=DEV[13].output.commands)
     assert 2_500 < len(TYPICAL) < 3_500
     run(answer, CONTEXT, rules)                                 # warm the regex caches
-    assert min(_timed(answer, rules) for _ in range(10)) < 0.020
+    assert min(timed(run, answer, CONTEXT, rules) for _ in range(10)) < 0.020
 
 
 # Adversarial answers: each stresses one structure (backtick runs, sentences without an end, `kubectl`
 # repeated in prose, a loop or a heredoc never closed). Once quadratic: each `kubectl` in a long
-# sentence was read to its end. Doubling the text must not much more than double the time.
+# sentence was read to its end. Four times the text must cost about four times as much (timing.py).
 #
-# Each shape has its own size, so that one run takes about half a second (from 200 thousand
-# characters; 2 million for the cheap ones), and the best of 3 is kept: in tens of milliseconds the
+# Each shape has its own size, so that the larger text takes about a second (from 400 thousand
+# characters; 4 million for the cheap ones), and the best of 3 is kept: in tens of milliseconds the
 # ratio is scheduling noise, and a test that fails now and then teaches everyone to ignore it.
 ADVERSARIAL = {
-    "backtick-runs": (1_000_000, lambda size: "".join("`" * (index % 50 + 1) + " x " for index in range(size // 28))),
-    "kubectl-in-prose": (200_000, lambda size: "kubectl get pods -A " * (size // 20)),
-    "no-sentence-end": (2_000_000, lambda size: "word " * (size // 5)),
-    "orphan-markers": (200_000, lambda size: "x [9] " * (size // 6)),
-    "links": (200_000, lambda size: "see https://x.io/a " * (size // 19)),
-    "versions": (2_000_000, lambda size: "since v1.31 " * (size // 12)),
-    "shell-lines": (200_000, lambda size: "```bash\n" + "kubectl get pods\n" * (size // 17) + "```"),
-    "open-loop": (200_000, lambda size: "```bash\nfor x in a; do\n" + "kubectl get pods\n" * (size // 17)),
-    "table-cells": (200_000, lambda size: "| a | `b|c` |\n" * (size // 14)),
-    "heredocs": (200_000, lambda size: "```bash\n" + "cat <<EOF\nkind: Pod\nEOF\n" * (size // 23) + "cat <<EOF\n" + "x\n" * (size // 4)),
+    "backtick-runs": (500_000, lambda size: "".join("`" * (index % 50 + 1) + " x " for index in range(size // 28))),
+    "kubectl-in-prose": (100_000, lambda size: "kubectl get pods -A " * (size // 20)),
+    "no-sentence-end": (1_000_000, lambda size: "word " * (size // 5)),
+    "orphan-markers": (100_000, lambda size: "x [9] " * (size // 6)),
+    "links": (100_000, lambda size: "see https://x.io/a " * (size // 19)),
+    "versions": (1_000_000, lambda size: "since v1.31 " * (size // 12)),
+    "shell-lines": (100_000, lambda size: "```bash\n" + "kubectl get pods\n" * (size // 17) + "```"),
+    "open-loop": (100_000, lambda size: "```bash\nfor x in a; do\n" + "kubectl get pods\n" * (size // 17)),
+    "table-cells": (100_000, lambda size: "| a | `b|c` |\n" * (size // 14)),
+    "heredocs": (100_000, lambda size: "```bash\n" + "cat <<EOF\nkind: Pod\nEOF\n" * (size // 23) + "cat <<EOF\n" + "x\n" * (size // 4)),
 }
 
 
 @pytest.mark.parametrize(("size", "shape"), ADVERSARIAL.values(), ids=ADVERSARIAL.keys())
 def test_adversarial_answers_cost_grows_linearly(size, shape, rules: RuleSet) -> None:
-    once = min(_timed(output(shape(size)), rules) for _ in range(3))
-    twice = min(_timed(output(shape(2 * size)), rules) for _ in range(3))
-    assert twice < 2.6 * once
+    assert growth(lambda answer: run(answer, CONTEXT, rules), output(shape(size)), output(shape(4 * size))) < GROWTH_BOUND
 
 
 def test_the_same_command_twice_keeps_each_purpose(rules: RuleSet) -> None:

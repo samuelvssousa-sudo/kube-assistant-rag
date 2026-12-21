@@ -141,7 +141,7 @@ Before the user's text reaches the LLM, memory or the trace, code replaces every
 - **Overlaps are joined first.** When two detectors find spans that cross, they become one span, so no piece of either survives. The span is named by the first kind of the table above, in its order (a PEM key in a Secret is `private_key`; a GitHub token as a URL password is `cloud_key`).
 - **Idempotent:** a second pass finds nothing and changes nothing.
 - **Fail closed:** an exception is never caught inside the function. The turn is aborted ([architecture §3.7](02-architecture.md#37-failure-modes)).
-- **Cost:** 1 MB of text shaped to make a regex backtrack (`password=` repeated, BEGIN without END, one huge line) takes under a second. Text made only of secrets costs about 20 µs per secret found (1 to 2 s for a MB with one every 11 to 26 bytes), and stays linear: doubling the text doubles the time. A 4 KB message takes under 5 ms.
+- **Cost:** 1 MB of text shaped to make a regex backtrack (`password=` repeated, BEGIN without END, one huge line) takes under a second on the reference machine, and costs at most 3 times what 1 MB of ordinary text does (0.4 to 1.6 when measured): the test checks the ratio, which doesn't depend on the machine. Text made only of secrets costs about 20 µs per secret found (1 to 2 s for a MB with one every 11 to 26 bytes), and stays linear: 4 times the text costs about 4 times as much (the test allows 8; quadratic would be 16). A 4 KB message takes under 5 ms.
 - **Narrow:** on the 398 chunks of the documentation, nothing would be redacted; the 5 candidates are placeholders (`data/secrets_report.md`). The documentation and the LLM's output are never redacted ([D26](02-architecture.md#8-open-decisions)).
 
 **Known limits, not detected:**

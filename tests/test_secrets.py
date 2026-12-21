@@ -1,13 +1,13 @@
 """The redaction of step 1b (rules/secrets.py), on the dev split of its golden set and on its contract."""
 
 import re
-import time
 from pathlib import Path
 
 import pytest
 import yaml
 from pydantic import ValidationError
 from test_secret_dataset import DATASET, windows
+from timing import GROWTH_BOUND, growth, relative, timed
 
 from kube_assistant.rules.secrets import SecretPatterns, load_secret_patterns, redact
 from kube_assistant.schemas.secret import SecretFinding
@@ -125,7 +125,14 @@ def test_a_bad_configuration_is_refused_at_load(tmp_path, change, words) -> None
 
 # --- cost --------------------------------------------------------------------------------------------
 
-# Shapes that make a regex backtrack: each must stay under a second for 1 MB.
+# Shapes that make a regex backtrack: 1 MB of each must cost about what 1 MB of ordinary text does
+# (0.4 to 1.6 times when written, under a second on the reference machine). A ratio and not seconds,
+# so a slower machine doesn't fail it; catastrophic backtracking or a quadratic walk costs tens to
+# thousands of times more (the quadratic `_value` took 73 s for 1 MB), far past the bound of 3.
+ORDINARY = (
+    "The Deployment rolls out a new ReplicaSet and scales the old one down; check the events of the Pod "
+    "with kubectl describe pod web-7d4 -n shop when it stays Pending. "
+) * 7_000                                                            # cut to the length of each shape
 ADVERSARIAL = {
     "password-repeated": "password=" * 120_000,
     "begin-without-end": "-----BEGIN PRIVATE KEY-----\n```\n" * 32_000,
@@ -139,40 +146,33 @@ ADVERSARIAL = {
 }
 # A real secret every 11 to 35 bytes, all of them redacted: the cost is per secret found (about
 # 20 µs on the reference machine, so 1 to 2 s per MB of these). What matters is that it stays linear:
-# a quadratic walk (values on the line below their key, once) doubles the ratio.
+# a quadratic walk (values on the line below their key, once) gives 16 for 4 times the text, not 4.
 DENSE = {
-    "secret-kinds": "kind: Secret\ndata:\n  a: b\n" * 10_000,
-    "json-objects": '{"kind":"Secret","data":{"a":"b"}}' * 7_500,
+    "secret-kinds": "kind: Secret\ndata:\n  a: b\n" * 5_000,
+    "json-objects": '{"kind":"Secret","data":{"a":"b"}}' * 3_750,
     # Values on the line below their key: once quadratic (each key copied the rest of the lines).
-    "values-below": "kind: Secret\ndata:\n" + "  k:\n    v\n" * 10_000,
-    "users-values-below": "users:\n" + "  token:\n    v\n" * 8_000,
+    "values-below": "kind: Secret\ndata:\n" + "  k:\n    v\n" * 5_000,
+    "users-values-below": "users:\n" + "  token:\n    v\n" * 4_000,
 }
 
 
 @pytest.mark.parametrize("text", ADVERSARIAL.values(), ids=ADVERSARIAL.keys())
-def test_a_megabyte_of_adversarial_text_takes_under_a_second(text, patterns) -> None:
+def test_a_megabyte_of_adversarial_text_costs_about_as_much_as_ordinary_text(text, patterns) -> None:
     assert len(text) >= 900_000
-    assert _timed(redact, text, patterns) < 1.0
+    assert not redact(ORDINARY, patterns).findings                      # the cost of reading, not redacting
+    assert relative(lambda value: redact(value, patterns), text, ORDINARY[:len(text)]) < 3
 
 
 @pytest.mark.parametrize("text", DENSE.values(), ids=DENSE.keys())
 def test_dense_secrets_cost_grows_linearly(text, patterns) -> None:
-    once = min(_timed(redact, text, patterns) for _ in range(2))
-    twice = min(_timed(redact, text * 2, patterns) for _ in range(2))
-    assert twice < 2.6 * once
+    assert growth(lambda value: redact(value, patterns), text, text * 4) < GROWTH_BOUND
 
 
 def test_a_typical_message_takes_under_five_milliseconds(patterns) -> None:
     message = "\n".join(case.text for case in DEV)[:4096]
     redact(message, patterns)                                   # warm the regex cache
-    best = min(_timed(redact, message, patterns) for _ in range(20))
+    best = min(timed(redact, message, patterns) for _ in range(20))
     assert best < 0.005
-
-
-def _timed(function, *args) -> float:
-    started = time.perf_counter()
-    function(*args)
-    return time.perf_counter() - started
 
 
 def test_the_marks_are_fixed(patterns) -> None:
