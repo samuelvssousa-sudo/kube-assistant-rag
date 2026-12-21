@@ -6,8 +6,9 @@ It only suggests commands; it never runs them or connects to a cluster.
 
 > **Status: in development.** The command risk classifier, the documentation ingestion, the
 > retrieval and the rules layer (version facts, secret redaction, pasted content, output guard,
-> confirmation of L2 commands) work. Memory, the LLM layer and the chat interface are not built yet, so
-> the assistant can't answer questions for now.
+> confirmation of L2 commands) work, and so does the storage of memory (a turn written whole, a pending
+> action released once even from two tabs, retention). The profile, the incidents, the LLM layer and the
+> chat interface are not built yet, so the assistant can't answer questions for now.
 
 ## Development
 
