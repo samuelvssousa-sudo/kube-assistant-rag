@@ -47,7 +47,7 @@ _TABLE_STARTS = frozenset({"NAME", "NAMESPACE", "LAST", "REVISION", "CURRENT", "
 _COLUMN = re.compile(r"[A-Z][A-Z-]*(?:%|\(\w+\))?")
 _DESCRIBE = re.compile(
     r"[ \t]*(?:(?:Events|Conditions|Containers|Init Containers|State|Last State):(?:[ \t]{2}|[ \t]*$)"
-    r"|(?:Client|Server) Version: v?\d"                                   # `kubectl version`
+    r"|(?:Client|Server) Version: (?:v?\d|version\.Info\{)"               # `kubectl version`, new and old
     r"|(?:Normal|Warning)[ \t]{2,}[A-Z]\w+[ \t]{2}"                       # a row of Events
     r"|Type[ \t]+Reason[ \t]+Age[ \t]+From[ \t]+Message)"
 )

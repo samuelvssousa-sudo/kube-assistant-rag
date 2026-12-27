@@ -759,6 +759,20 @@ cases:
       ERROR handling in an init container: how does it work?
     why: "A line that starts with a word in capitals."
 
+  - id: dev-044
+    split: dev
+    tags: [no-fence, version]
+    text: |-
+      our versions:
+      Client Version: version.Info{Major:"1", Minor:"27", GitVersion:"v1.27.3", Platform:"darwin/arm64"}
+      Server Version: version.Info{Major:"1", Minor:"26+", GitVersion:"v1.26.5-eks-c12679a", Platform:"linux/amd64"}
+    blocks:
+      - kind: kubectl_output
+        text: |-
+          Client Version: version.Info{Major:"1", Minor:"27", GitVersion:"v1.27.3", Platform:"darwin/arm64"}
+          Server Version: version.Info{Major:"1", Minor:"26+", GitVersion:"v1.26.5-eks-c12679a", Platform:"linux/amd64"}
+    why: "The format of `kubectl version` before 1.28: typed, its client's GitVersion would pass for the cluster's (§4)."
+
   # --- test: held out ------------------------------------------------------------------------------
   - id: test-001
     split: test

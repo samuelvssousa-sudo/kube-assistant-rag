@@ -8,11 +8,12 @@ nothing was changed.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field, model_validator
 
 from kube_assistant.schemas.chunk import VERSION_PATTERN, Chunk
+from kube_assistant.schemas.incident import IncidentDraft
 from kube_assistant.schemas.llm_output import AnswerCoverage
 from kube_assistant.schemas.retrieval import Coverage
 from kube_assistant.schemas.risk import RiskLevel
@@ -73,22 +74,39 @@ class HeldCommand(StrictModel):
     impact: str                             # built by code: "force-delete Pod `web-7d4` in `shop`"
 
 
-class PendingAction(StrictModel):
-    """L2 commands that wait for `confirm TOKEN`: all or nothing (§3.3).
-
-    Never rendered as it is: before the confirmation, the user sees the notice, which has the
-    impact of each command and the token, and not the commands.
-    """
+class _WaitsForToken(StrictModel):
+    """What the session's slot can hold, one at a time (§3.3)."""
 
     action_id: str
-    type: Literal["l2_command"]             # `save_incident` comes with the memory module
-    commands: tuple[HeldCommand, ...] = Field(min_length=1, max_length=MAX_HELD_COMMANDS)
     token: str = Field(pattern=r"^[0-9a-f]{4}$")                   # D19
     created_at: AwareDatetime
     # User turns in which `confirm TOKEN` is still accepted, this one included. A turn that doesn't
     # release or cancel the action takes one; at 0 the action is expired and deleted, so a stored
     # action never has 0 (D20).
     turns_left: int = Field(ge=1, le=CONFIRMATION_TURNS)
+
+
+class PendingAction(_WaitsForToken):
+    """L2 commands that wait for `confirm TOKEN`: all or nothing (§3.3).
+
+    Never rendered as it is: before the confirmation, the user sees the notice, which has the
+    impact of each command and the token, and not the commands.
+    """
+
+    type: Literal["l2_command"]
+    commands: tuple[HeldCommand, ...] = Field(min_length=1, max_length=MAX_HELD_COMMANDS)
+
+
+class PendingIncident(_WaitsForToken):
+    """An incident that waits for `confirm TOKEN` to be saved. Made at step 9, never by the guard."""
+
+    type: Literal["save_incident"]
+    incident: IncidentDraft
+    incident_id: str = Field(pattern=r"^inc_[0-9a-f]{8}$")         # it gets it here, so the reply can name it (D53)
+
+
+Pending = Annotated[PendingAction | PendingIncident, Field(discriminator="type")]
+PendingType = Literal["l2_command", "save_incident"]
 
 
 class NoticeKind(StrEnum):
@@ -103,6 +121,13 @@ class NoticeKind(StrEnum):
     VERSION_PHASE = "version_phase"         # R2: another stage at the cluster version
     VERSION_NEWER = "version_newer"         # R2: after the history, or past the documented release (D22, D23)
     UNKNOWN_INCIDENT = "unknown_incident"   # a made-up incident that no sentence identifies
+    PROFILE_SAVED = "profile_saved"         # a fact the user stated went into the profile (§4)
+    PROFILE_ASK = "profile_ask"             # a value that couldn't be saved: the user is asked to type it
+    INCIDENT_CONFIRMATION = "incident_confirmation"     # a diagnosis to save: its fields, and the token
+
+
+# Added at step 9 by memory/, after the guard: its golden set has none of them (evals/datasets/provenance.yaml).
+MEMORY_NOTICES = frozenset({NoticeKind.PROFILE_SAVED, NoticeKind.PROFILE_ASK, NoticeKind.INCIDENT_CONFIRMATION})
 
 
 class Notice(StrictModel):
@@ -117,7 +142,7 @@ class GuardedAnswer(StrictModel):
     citations: tuple[Citation, ...]
     commands: tuple[ShownCommand, ...]
     notices: tuple[Notice, ...]
-    pending_action: PendingAction | None
+    pending_action: PendingAction | None    # the L2 commands of this answer; an incident is only in the slot
     coverage: AnswerCoverage
     incident_refs: tuple[str, ...]
 
@@ -127,6 +152,10 @@ class GuardedAnswer(StrictModel):
         if announced != (self.pending_action is not None):
             raise ValueError("a pending action and its confirmation notice go together")
         return self
+
+    def with_notices(self, notices: tuple[Notice, ...]) -> GuardedAnswer:
+        """This answer with the notices of step 9 after its own, before the turn is written."""
+        return GuardedAnswer.model_validate({**self.model_dump(), "notices": (*self.notices, *notices)})
 
 
 # --- events ------------------------------------------------------------------------------------

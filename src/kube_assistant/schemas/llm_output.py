@@ -19,6 +19,7 @@ from kube_assistant.strict_model import StrictModel
 
 # R3, as the LLM judges it. Not ``schemas.retrieval.Coverage``, which the code decides.
 AnswerCoverage = Literal["full", "partial", "none"]
+ProfileKey = Literal["cluster_version", "cloud_provider"]
 
 
 class ProposedCommand(StrictModel):
@@ -30,7 +31,7 @@ class ProposedCommand(StrictModel):
 
 class ProfileCandidate(StrictModel):
     kind: Literal["profile"]
-    key: Literal["cluster_version", "cloud_provider"]
+    key: ProfileKey
     value: str
 
 

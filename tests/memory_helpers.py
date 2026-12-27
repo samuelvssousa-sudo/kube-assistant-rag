@@ -6,16 +6,29 @@ A module of its own, not a test file, because the races also run in other proces
 from __future__ import annotations
 
 import sqlite3
+import zlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from kube_assistant.memory import Commit, MemoryStore
-from kube_assistant.rules import load_secret_patterns, offer, preprocess
+from kube_assistant.memory import (
+    Commit,
+    MemoryStore,
+    check,
+    check_incident,
+    incident_updates,
+    load_memory_settings,
+    profile_updates,
+)
+from kube_assistant.rules import load_rules, load_secret_patterns, offer, preprocess
 from kube_assistant.schemas.guard import GuardedAnswer, HeldCommand, Notice, NoticeKind, PendingAction
+from kube_assistant.schemas.llm_output import IncidentCandidate, ProfileCandidate, ProfileKey
 from kube_assistant.schemas.memory import SessionState, TurnWrite
+from kube_assistant.schemas.profile import UserMessage
 
 ROOT = Path(__file__).resolve().parents[1]
 PATTERNS = load_secret_patterns(ROOT / "config" / "secrets.yaml")
+RULES = load_rules(ROOT / "config" / "rules.yaml")
+SETTINGS = load_memory_settings(ROOT / "config" / "memory.yaml").profile
 START = datetime(2026, 5, 4, 9, 0, tzinfo=UTC)
 SECOND = timedelta(seconds=1)
 
@@ -42,8 +55,57 @@ def turn(state: SessionState, message: str, now: datetime, tag: str = "t", held:
     return TurnWrite(
         session_id=state.session_id, read_version=state.slot_version, user_message_id=f"{tag}-user",
         assistant_message_id=f"{tag}-assistant", message=step_1,
-        answer=answer(held=held) if step_1.reply is None else None, slot=slot, summary=summary, now=now,
+        answer=answer(held=held) if step_1.reply is None else None, slot=slot, deferred=state.deferred, summary=summary, now=now,
     )
+
+
+def candidate(key: ProfileKey, value: str) -> ProfileCandidate:
+    return ProfileCandidate(kind="profile", key=key, value=value)
+
+
+def profile_turn(store: MemoryStore, state: SessionState, message: str, now: datetime, tag: str,
+                 *candidates: ProfileCandidate) -> TurnWrite:
+    """A turn whose LLM proposed ``candidates``: step 9 as the orchestrator does it, on what step 2 read."""
+    write = turn(state, message, now, tag)
+    current = f"{tag}-user"
+    sources = (*store.profile_sources(state.session_id), UserMessage.of(current, write.message))
+    decisions = [check(proposed, sources, SETTINGS) for proposed in candidates]
+    update = profile_updates(decisions, store.profile(state.user_id), current)
+    return TurnWrite(**{**dict(write), "answer": update.shown_in(write.answer), "profile": update.writes})
+
+
+def incident(service: str = "payments-api", root_cause: str = "memory limit too low", evidence: str = "OOMKilled",
+             fix: str | None = None) -> IncidentCandidate:
+    return IncidentCandidate(kind="incident", service=service, symptom="restarts", root_cause=root_cause, fix=fix,
+                             evidence=evidence)
+
+
+def incident_turn(store: MemoryStore, state: SessionState, message: str, now: datetime, tag: str,
+                  *candidates: IncidentCandidate, token: str = "1c1d", held: PendingAction | None = None) -> TurnWrite:
+    """A turn whose LLM proposed ``candidates``, and maybe L2 commands: step 9 as the orchestrator does it."""
+    write = turn(state, message, now, tag)
+    sources = (*store.user_messages(state.session_id), UserMessage.of(f"{tag}-user", write.message))
+    update = incident_updates(
+        [check_incident(proposed, sources, RULES, now) for proposed in candidates],
+        waiting=write.message.confirmation.slot, held=held, deferred=state.deferred,
+        saved=store.incidents(state.user_id), session_id=state.session_id, new_token=lambda: token,
+        new_action_id=lambda: f"act-{tag}", new_incident_id=lambda: f"inc_0000{token}", now=now,
+    )
+    return TurnWrite(**{**dict(write), "answer": update.shown_in(answer(held=held)), "slot": update.slot,
+                        "deferred": update.deferred})
+
+
+def session_with_incident(store: MemoryStore, session_id: str, token: str = "7f3a") -> SessionState:
+    """A session whose first turn offered an incident."""
+    state = store.open_session(session_id, "user-1", START)
+    write = incident_turn(store, state, "payments-api was OOMKilled", START, f"{session_id}-0", incident(), token=token)
+    write = _with_incident_id(write, f"inc_{zlib.crc32(session_id.encode()):08x}")
+    assert store.commit_turn(write) is Commit.COMMITTED
+    return store.session(session_id)
+
+
+def _with_incident_id(write: TurnWrite, incident_id: str) -> TurnWrite:
+    return TurnWrite(**{**dict(write), "slot": write.slot.model_copy(update={"incident_id": incident_id})})
 
 
 def session_with_action(store: MemoryStore, session_id: str, token: str = "7f3a") -> SessionState:
@@ -59,6 +121,23 @@ def dump(path: Path) -> dict[str, list[tuple]]:
     with sqlite3.connect(path) as db:
         tables = [name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         return {table: sorted(db.execute(f"SELECT * FROM {table}").fetchall(), key=repr) for table in tables}
+
+
+class DiesAt:
+    """A connection that raises at its n-th statement of a turn, as a process that dies there."""
+
+    def __init__(self, db: sqlite3.Connection, at: int) -> None:
+        self.db, self.at, self.seen = db, at, 0
+
+    def execute(self, sql: str, *parameters):
+        if not sql.startswith(("BEGIN", "ROLLBACK")):
+            self.seen += 1
+            if self.seen == self.at:
+                raise RuntimeError("died here")
+        return self.db.execute(sql, *parameters)
+
+    def __getattr__(self, name: str):
+        return getattr(self.db, name)
 
 
 # --- the two tabs of D37 -------------------------------------------------------------------------------

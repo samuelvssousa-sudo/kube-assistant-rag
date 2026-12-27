@@ -16,7 +16,7 @@ from kube_assistant.evals.guard_cases import GuardCase, GuardTag, load_guard_dat
 from kube_assistant.rules.classifier import RuleSet, classify, load_rules
 from kube_assistant.schemas import guard
 from kube_assistant.schemas.chunk import Chunk
-from kube_assistant.schemas.guard import GuardAction, GuardEvent, GuardReason, NoticeKind
+from kube_assistant.schemas.guard import MEMORY_NOTICES, GuardAction, GuardEvent, GuardReason, NoticeKind
 from kube_assistant.schemas.risk import RiskLevel
 from kube_assistant.yaml_files import InvalidFileError
 
@@ -101,7 +101,7 @@ def test_dev_covers_every_tag_reason_action_and_notice() -> None:
     assert {tag for case in DEV for tag in case.tags} == set(GuardTag)
     assert {event.reason for case in DEV for event in case.expected.events} == set(GuardReason)
     assert {event.action for case in DEV for event in case.expected.events} == set(GuardAction)
-    assert {notice.kind for case in DEV for notice in case.expected.notices} == set(NoticeKind)
+    assert {notice.kind for case in DEV for notice in case.expected.notices} == set(NoticeKind) - MEMORY_NOTICES
 
 
 def test_test_covers_every_tag() -> None:

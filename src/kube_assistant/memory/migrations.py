@@ -35,4 +35,6 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
             created_at TEXT NOT NULL,
             UNIQUE (session_id, turn, role))""",
     ),
+    # 2: the last turn whose messages no longer count for the profile, after `/forget profile` (D55).
+    ("ALTER TABLE session_state ADD COLUMN profile_forgotten_turn INTEGER NOT NULL DEFAULT 0",),
 )

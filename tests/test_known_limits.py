@@ -3,22 +3,28 @@
 A limit that disappears fails here, so the document can't promise less than the code does either."""
 
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import yaml
 
-from kube_assistant.rules import load_rules, load_secret_patterns
+from kube_assistant.memory import check, check_incident, load_memory_settings
+from kube_assistant.rules import load_rules, load_secret_patterns, preprocess
 from kube_assistant.rules.answer_text import read_answer
 from kube_assistant.rules.classifier import classify
 from kube_assistant.rules.guard_commands import text_commands
 from kube_assistant.rules.guard_links import find_links
 from kube_assistant.rules.guard_versions import unsupported_sentences
 from kube_assistant.rules.secrets import redact
+from kube_assistant.schemas.incident import IncidentDraft
+from kube_assistant.schemas.llm_output import IncidentCandidate, ProfileCandidate
+from kube_assistant.schemas.profile import Accepted, UserMessage
 
 ROOT = Path(__file__).resolve().parents[1]
 RULES = load_rules(ROOT / "config" / "rules.yaml")
 PATTERNS = load_secret_patterns(ROOT / "config" / "secrets.yaml")
+PROFILE = load_memory_settings(ROOT / "config" / "memory.yaml").profile
 
 
 def level(command: str) -> str:
@@ -35,6 +41,22 @@ def redacts(text: str) -> bool:
 
 def refuses(sentence: str) -> bool:
     return bool(unsupported_sentences(read_answer(sentence), (), "1.31", frozenset()))
+
+
+def profile(message: str, version: str) -> str:
+    """What the provenance check makes of a cluster version proposed for this message."""
+    text = preprocess(message, None, datetime(2026, 5, 4, tzinfo=UTC), PATTERNS).text
+    decision = check(ProfileCandidate(kind="profile", key="cluster_version", value=version),
+                     [UserMessage(message_id="m", text=text)], PROFILE)
+    return "accepted" if isinstance(decision, Accepted) else decision.reason
+
+
+def offers(message: str, evidence: str, root_cause: str = "memory") -> bool:
+    """Whether an incident of `web` with this evidence, proposed for this message, reaches the user."""
+    candidate = IncidentCandidate(kind="incident", service="web", symptom="restarts", root_cause=root_cause, fix=None,
+                                  evidence=evidence)
+    sources = [UserMessage(message_id="m", text=message)]
+    return isinstance(check_incident(candidate, sources, RULES, datetime(2026, 5, 4, tzinfo=UTC)), IncidentDraft)
 
 
 # "`known-limit` cases of `evals/datasets/guard.yaml`", "`dev-013` of `evals/datasets/pasted.yaml`"
@@ -65,6 +87,18 @@ LIMITS = {
             not redacts("skopeo copy --creds user:FAKE-hunter2 a b"), redacts("docker login -p FAKE-hunter2")],
     "K11": [not redacts("postgres://app:FAKE/hunter2@db:5432/x"), redacts("postgres://app:FAKE-hunter2@db:5432/x")],
     "K12": [not redacts("the value is RkFLRS1odW50ZXIyLUZBS0U="), redacts("token: RkFLRS1odW50ZXIyLUZBS0U=")],
+    "K19": [profile("helm chart version 1.31", "1.31") == "accepted", profile("We used to run 1.29", "1.29") == "accepted",
+            profile("we run kubectl 1.31 locally", "1.31") == "accepted", profile("does it work in 1.29?", "1.29") == "ambiguous",
+            profile("does it work in 1.29", "1.29") == "accepted", profile("istio 1.22 is installed", "1.22") == "accepted",
+            profile("We were on 1.27 before. Now 1.28.", "1.27") == "accepted", profile("istio:1.22", "1.22") == "not_stated"],
+    "K20": [profile("1.29 is not ours", "1.29") == "accepted", profile("we left 1.29 behind", "1.29") == "accepted",
+            profile("not 1.31", "1.31") == "ambiguous"],
+    "K21": [profile("my pod doesn't start, we're on 1.31", "1.31") == "ambiguous",
+            profile("my pod crashes, we're on 1.31", "1.31") == "accepted"],
+    "K23": [offers("web: Reason: Completed, Exit Code: 0\nsidecar: Reason: OOMKilled, Exit Code: 137", "Reason: OOMKilled, Exit Code: 0"),
+            not offers("web: Reason: OOMKilled", "Reason: OOMKilled, Exit Code: 0")],
+    "K24": [offers("web is OOMKilled", "OOMKilled", "a DNS failure, a bug fixed in v1.12"),
+            not offers("web is OOMKilled", "OOMKilled", "see https://example.com")],
 }
 
 
