@@ -15,13 +15,13 @@ from kube_assistant.rules.confirmation import on_message
 from kube_assistant.rules.guard_notices import reply
 from kube_assistant.rules.pasted import find_pasted
 from kube_assistant.rules.secrets import SecretPatterns, redact
-from kube_assistant.schemas.guard import PendingAction
+from kube_assistant.schemas.guard import Pending
 from kube_assistant.schemas.preprocess import Preprocessed
 
 __all__ = ["preprocess"]
 
 
-def preprocess(message: str, slot: PendingAction | None, now: datetime, patterns: SecretPatterns) -> Preprocessed:
+def preprocess(message: str, slot: Pending | None, now: datetime, patterns: SecretPatterns) -> Preprocessed:
     outcome = on_message(slot, message, now)
     redaction = redact(message, patterns)
     return Preprocessed(

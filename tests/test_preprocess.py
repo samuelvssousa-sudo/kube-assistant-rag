@@ -123,7 +123,8 @@ def test_the_example_of_the_architecture_is_a_valid_trace() -> None:
 def test_the_api_is_exactly_what_the_package_exports() -> None:
     assert sorted(rules.__all__) == rules.__all__ == [
         "GuardFailure", "GuardResult", "PreprocessTrace", "Preprocessed", "RuleSet", "SecretPatterns",
-        "describe", "guard", "load_rules", "load_secret_patterns", "offer", "preprocess", "version_facts",
+        "describe", "find_pasted", "guard", "incident_confirmation", "incident_problem", "load_rules", "load_secret_patterns", "minor_version", "offer",
+        "preprocess", "profile_ask", "profile_saved", "version_facts",
     ]
     assert all(callable(getattr(rules, name)) for name in rules.__all__)
 

@@ -7,8 +7,10 @@ It only suggests commands; it never runs them or connects to a cluster.
 > **Status: in development.** The command risk classifier, the documentation ingestion, the
 > retrieval and the rules layer (version facts, secret redaction, pasted content, output guard,
 > confirmation of L2 commands) work, and so does the storage of memory (a turn written whole, a pending
-> action released once even from two tabs, retention). The profile, the incidents, the LLM layer and the
-> chat interface are not built yet, so the assistant can't answer questions for now.
+> action released once even from two tabs, retention), its profile (a cluster version or a cloud
+> provider is saved only when the user stated it) and its incidents (saved only when the user confirms
+> them, with evidence they showed). The LLM layer and the chat interface
+> are not built yet, so the assistant can't answer questions for now.
 
 ## Development
 
@@ -87,9 +89,11 @@ confirmation, escalates cluster-admin ones, and removes made-up links, sources, 
 | R1, command classifier | 31 commands | right level: L0 8/8, L1 1/1, L2 12/12, L3 10/10; below their level: 0 L2, 0 L3 | met | [commands.yaml](evals/datasets/commands.yaml) |
 | R2, version facts | 12 facts written by hand | 12/12 identical | met | [guard.yaml](evals/datasets/guard.yaml) |
 | R4, secret redaction | 61 messages, and the 398 chunks of the documentation | 0 of 55 secrets leaked; 21/21 negative cases intact; 0 redactions in the chunks | met | [secrets_report.md](data/secrets_report.md) |
-| Step 1c, pasted content | 43 messages | recall 38/40 blocks, precision 38/38; 8/8 typed messages untouched | met | [pasted.yaml](evals/datasets/pasted.yaml) |
+| Step 1c, pasted content | 44 messages | recall 39/41 blocks, precision 39/39; 8/8 typed messages untouched | met | [pasted.yaml](evals/datasets/pasted.yaml) |
 | Output guard | 87 LLM outputs written by hand | 87/87 exact; 0 L2 or L3 commands visible; 22/22 negative cases untouched | met | [guard_report.md](data/guard_report.md) |
 | Confirmation of L2 commands | 33 scenarios, and 3000 random conversations | 33/33 scenarios exact; 0 improper releases in 25410 messages, 1120 proper ones; 0 broken invariants | met | [confirmations.yaml](evals/datasets/confirmations.yaml) |
+| Profile provenance (memory) | 56 candidates, in sessions | 0 facts accepted that the user didn't state; 27/27 stated ones accepted with their message and excerpt; 29/29 refused for their reason | met | [provenance.yaml](evals/datasets/provenance.yaml) |
+| Incident check (memory) | 25 candidates, in sessions | 0 incidents offered whose service or evidence the user didn't show; 10/10 real ones offered as labeled; 15/15 refused for their reason | met | [incidents.yaml](evals/datasets/incidents.yaml) |
 <!-- /rules-report -->
 
 **These are dev split numbers**, so they are optimistic: the code was written against these cases. The

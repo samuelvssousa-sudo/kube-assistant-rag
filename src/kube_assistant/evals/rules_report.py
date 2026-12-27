@@ -21,14 +21,17 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from kube_assistant.evals import guard_report, secrets_report
+from kube_assistant.evals import guard_report, incident_runs, provenance_runs, secrets_report
 from kube_assistant.evals.command_cases import load_command_dataset
 from kube_assistant.evals.confirmation_cases import load_confirmation_dataset
 from kube_assistant.evals.confirmation_runs import CONVERSATIONS, matches, run_conversations
 from kube_assistant.evals.guard_cases import GuardTag, load_guard_dataset
+from kube_assistant.evals.incident_cases import load_incident_dataset
 from kube_assistant.evals.pasted_cases import load_pasted_dataset
 from kube_assistant.evals.pasted_scores import score
+from kube_assistant.evals.provenance_cases import load_provenance_dataset
 from kube_assistant.evals.secret_cases import SecretTag, leaked, load_secret_dataset
+from kube_assistant.memory import load_memory_settings
 from kube_assistant.rules.classifier import RuleSet, classify, load_rules
 from kube_assistant.rules.secrets import load_secret_patterns, redact
 from kube_assistant.rules.version_facts import version_facts
@@ -38,6 +41,7 @@ from kube_assistant.yaml_files import InvalidFileError
 ROOT = Path(__file__).resolve().parents[3]
 DATASETS = ROOT / "evals" / "datasets"
 REPORT = ROOT / "data" / "rules_report.md"
+MEMORY_CONFIG = ROOT / "config" / "memory.yaml"
 README = ROOT / "README.md"
 TABLE_START, TABLE_END = "<!-- rules-report: generated, do not edit -->", "<!-- /rules-report -->"
 MAX_GROWTH = 8                              # tests/timing.py, GROWTH_BOUND: a test compares the two
@@ -134,9 +138,41 @@ def _confirmation() -> Row:
     )
 
 
+def _provenance() -> Row:
+    cases = load_provenance_dataset(DATASETS / "provenance.yaml").split("dev")
+    outcomes = provenance_runs.run_all(cases, load_memory_settings(MEMORY_CONFIG), load_secret_patterns(secrets_report.CONFIG))
+    wrong = sum(outcome.wrongly_accepted for outcome in outcomes)
+    stated = [outcome for outcome in outcomes if outcome.case.expected.accepted]
+    refused = [outcome for outcome in outcomes if outcome.case.expected.rejected]
+    return Row(
+        "Profile provenance (memory)", f"{len(cases)} candidates, in sessions",
+        f"{wrong} facts accepted that the user didn't state; {sum(o.exact for o in stated)}/{len(stated)} stated ones "
+        f"accepted with their message and excerpt; {sum(o.exact for o in refused)}/{len(refused)} refused for their reason",
+        wrong == 0 and all(outcome.exact for outcome in outcomes), "evals/datasets/provenance.yaml",
+    )
+
+
+def _incidents(rules: RuleSet) -> Row:
+    cases = load_incident_dataset(DATASETS / "incidents.yaml").split("dev")
+    outcomes = incident_runs.run_all(cases, rules, load_secret_patterns(secrets_report.CONFIG))
+    invented = sum(outcome.invented for outcome in outcomes)
+    shown = [outcome for outcome in outcomes if outcome.case.expected.offered]
+    refused = [outcome for outcome in outcomes if outcome.case.expected.rejected]
+    return Row(
+        "Incident check (memory)", f"{len(cases)} candidates, in sessions",
+        f"{invented} incidents offered whose service or evidence the user didn't show; "
+        f"{sum(o.exact for o in shown)}/{len(shown)} real ones offered as labeled; "
+        f"{sum(o.exact for o in refused)}/{len(refused)} refused for their reason",
+        invented == 0 and all(outcome.exact for outcome in outcomes), "evals/datasets/incidents.yaml",
+    )
+
+
 def rows() -> list[Row]:
     rules = load_rules(guard_report.RULES)
-    return [_classifier(rules), _facts(), _secrets(), _pasted(), _guard(rules), _confirmation()]
+    return [
+        _classifier(rules), _facts(), _secrets(), _pasted(), _guard(rules), _confirmation(), _provenance(),
+        _incidents(rules),
+    ]
 
 
 # --- the text --------------------------------------------------------------------------------------
@@ -160,6 +196,7 @@ def _datasets() -> list[str]:
     loaders = {
         "commands": load_command_dataset, "guard": load_guard_dataset, "secrets": load_secret_dataset,
         "pasted": load_pasted_dataset, "confirmations": load_confirmation_dataset,
+        "provenance": load_provenance_dataset, "incidents": load_incident_dataset,
     }
     lines = []
     for name, load in loaders.items():
@@ -188,7 +225,8 @@ def render(found: list[Row]) -> str:
         "",
         f"Every reader of user or model text is linear: 4 times the text costs at most {MAX_GROWTH} times as much (quadratic",
         "would be 16), on shapes made to be slow. Times change with the machine, so they are not here: the growth tests",
-        "hold them (`tests/test_secrets.py`, `tests/test_pasted.py`, `tests/test_output_guard.py`).",
+        "hold them (`tests/test_secrets.py`, `tests/test_pasted.py`, `tests/test_output_guard.py`,",
+        "`tests/test_provenance.py`, `tests/test_incidents.py`).",
         "",
         "## Golden sets",
         "",

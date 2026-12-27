@@ -95,6 +95,8 @@ The minimums in section 2.1 apply to the **test** split. The **dev** split (sect
 
 **The pasted-content detection** (`evals/datasets/pasted.yaml`, step 1c): each case is a message with the kind and the exact text of every pasted block, written before the code (one dev case was added later, after the detection missed the documentation's own `describe service` output, and one test case was run by mistake: it moved to dev, with `burned_from`, and was replaced). Targets, on dev: 95% of the blocks found, 90% of the found ones right, and no typed message touched; a block counts only with its exact kind, start and end (D38). A test also puts an instruction between any two lines of every dev paste and checks that it stays inside the block.
 
+**The memory's checks** (`evals/datasets/provenance.yaml` and `evals/datasets/incidents.yaml`, architecture §4): each case is the user's messages of a session, what the LLM proposed to remember, and what the code must do with it: accept it, or refuse it for a labeled reason. They run through real sessions of the store, so a value that is only in a reply or in the summary is where it would be. They cover the half of metric 12 that code can guarantee: nothing the user didn't state enters the memory. Written before the code, except two provenance cases added when a review found that `docker info` prints `Server Version:` too.
+
 Building this dataset is a large part of the project's work, not a detail. That is why it grows with the milestones instead of being built up front.
 
 ### 2.4 Dev/test split

@@ -1,14 +1,18 @@
-"""The SQLite of the memory layer: it carries out what was decided elsewhere, atomically (§4, D37, D42-D44).
+"""The SQLite of the memory layer: it carries out what was decided elsewhere, atomically (§4, D37, D42-D44, D53, D55).
 
 No rule lives here. What may be stored, and for how long, is decided by pure functions (``retention``)
 and by the types (``TurnWrite`` takes only a redacted message). This module runs SQL in transactions:
 
 * **Every write is one ``BEGIN IMMEDIATE`` transaction**, rolled back on any exception: a turn is
   written whole or not at all.
+* **A turn's profile facts are written in its transaction**, so a turn that loses the race of D37 writes
+  none, and a fact can only cite a user message of its own session. An equal value is not rewritten.
 * **Every write of the slot is conditional (D37).** A release or a cancel is one compare-and-clear on the
   ``action_id``: only the request that gets the row back shows the commands. Any other turn writes only
   if ``slot_version`` is still the one it read, and ``slot_version`` changes whenever the slot does, so
   a slow turn can't write back an action that another tab released.
+* **An incident is written in one place: the release of its confirmation**, in the same transaction that
+  empties the slot, so two tabs save it once.
 
 Times are stored as UTC text with microseconds, one format, so SQL compares them as text.
 """
@@ -22,12 +26,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
 
+from pydantic import TypeAdapter
+
 from kube_assistant.memory import retention
 from kube_assistant.memory.migrations import MIGRATIONS
-from kube_assistant.schemas.guard import PendingAction
+from kube_assistant.schemas.guard import Pending, PendingIncident
+from kube_assistant.schemas.incident import Incident, IncidentDraft
 from kube_assistant.schemas.memory import Commit, SessionState, TurnWrite
+from kube_assistant.schemas.profile import ProfileFact, UserMessage
 
 BUSY_TIMEOUT = 5.0          # seconds a write waits for another one before it fails (§3.7)
+_SLOT = TypeAdapter(Pending)
+_INCIDENT_COLUMNS = (
+    "incident_id", "service", "symptom", "root_cause", "fix", "evidence", "occurred_at", "confirmed_at", "session_id",
+)
 
 
 class MemoryStoreError(Exception):
@@ -78,18 +90,102 @@ class MemoryStore:
     def session(self, session_id: str) -> SessionState | None:
         """What step 2 reads: the state of the session, or None when it is gone."""
         row = self._db.execute(
-            "SELECT session_id, user_id, started_at, updated_at, summary, pending_action, slot_version"
+            "SELECT session_id, user_id, started_at, updated_at, summary, pending_action, slot_version,"
+            " deferred_incident"
             " FROM session_state WHERE session_id = ?",
             (session_id,),
         ).fetchone()
         if row is None:
             return None
-        session, user, started, updated, summary, slot, version = row
+        session, user, started, updated, summary, slot, version, deferred = row
         return SessionState(
             session_id=session, user_id=user, started_at=datetime.fromisoformat(started),
             updated_at=datetime.fromisoformat(updated), summary=summary,
-            slot=None if slot is None else PendingAction.model_validate_json(slot), slot_version=version,
+            slot=None if slot is None else _SLOT.validate_json(slot), slot_version=version,
+            deferred=None if deferred is None else IncidentDraft.model_validate_json(deferred),
         )
+
+    def user_messages(self, session_id: str) -> tuple[UserMessage, ...]:
+        """The sources of an incident's evidence, oldest first: never a reply, never the summary (§4)."""
+        return self._user_messages(session_id, "0")
+
+    def profile_sources(self, session_id: str) -> tuple[UserMessage, ...]:
+        """The sources of the profile: ``user_messages`` without those before a ``/forget profile`` (D55)."""
+        return self._user_messages(session_id, "s.profile_forgotten_turn")
+
+    def _user_messages(self, session_id: str, after_turn: str) -> tuple[UserMessage, ...]:
+        rows = self._db.execute(
+            "SELECT m.message_id, m.content_redacted FROM messages m JOIN session_state s USING (session_id)"
+            f" WHERE session_id = ? AND m.role = 'user' AND m.turn > {after_turn} ORDER BY m.turn",
+            (session_id,),
+        )
+        return tuple(UserMessage(message_id=message_id, text=text) for message_id, text in rows)
+
+    def profile(self, user_id: str) -> tuple[ProfileFact, ...]:
+        """The user's profile, by key: what the context shows, and what the next fact is compared with."""
+        rows = self._db.execute(
+            "SELECT key, value, source_message_id, source_excerpt, created_at FROM profile_facts"
+            " WHERE user_id = ? ORDER BY key",
+            (user_id,),
+        )
+        return tuple(
+            ProfileFact(key=key, value=value, source_message_id=source, source_excerpt=excerpt,
+                        created_at=datetime.fromisoformat(created))
+            for key, value, source, excerpt, created in rows
+        )
+
+    def incidents(self, user_id: str) -> tuple[Incident, ...]:
+        """The user's incidents, the last confirmed first: for `/memory`, and for ``relevant_incidents``."""
+        rows = self._db.execute(
+            f"SELECT {', '.join(_INCIDENT_COLUMNS)} FROM incidents WHERE user_id = ?"
+            " ORDER BY confirmed_at DESC, incident_id",
+            (user_id,),
+        )
+        return tuple(
+            Incident(**{**fields, "occurred_at": datetime.fromisoformat(fields["occurred_at"]),
+                        "confirmed_at": datetime.fromisoformat(fields["confirmed_at"])})
+            for fields in (dict(zip(_INCIDENT_COLUMNS, row, strict=True)) for row in rows)
+        )
+
+    # --- `/forget` (D55) -------------------------------------------------------------------------------
+
+    def forget_incident(self, user_id: str, incident_id: str) -> bool:
+        """False: the user has no such incident. Another user's is not named, nor touched."""
+        with self._write():
+            return self._db.execute(
+                "DELETE FROM incidents WHERE user_id = ? AND incident_id = ?", (user_id, incident_id)
+            ).rowcount > 0
+
+    def forget_profile(self, user_id: str) -> int:
+        """Delete the profile; the number of facts deleted. What the user said so far in their open sessions
+        no longer counts, or the next proposal of the LLM would write it back."""
+        with self._write():
+            return self._forget_profile(user_id)
+
+    def forget_all(self, user_id: str) -> int:
+        """The profile, the incidents, and the incidents not confirmed yet; the number of rows deleted. L2
+        commands that wait in the slot are no memory: they stay."""
+        with self._write():
+            deleted = self._forget_profile(user_id)
+            self._db.execute(
+                "UPDATE session_state SET deferred_incident = NULL, pending_action ="
+                " CASE json_extract(pending_action, '$.type') WHEN 'save_incident' THEN NULL ELSE pending_action END"
+                " WHERE user_id = ?",
+                (user_id,),
+            )
+            return deleted + self._db.execute("DELETE FROM incidents WHERE user_id = ?", (user_id,)).rowcount
+
+    def _forget_profile(self, user_id: str) -> int:
+        """``slot_version`` grows, so a turn that read the profile before is not written after (D42)."""
+        self._db.execute(
+            "UPDATE session_state SET slot_version = slot_version + 1, profile_forgotten_turn ="
+            " (SELECT coalesce(max(turn), 0) FROM messages WHERE messages.session_id = session_state.session_id)"
+            " WHERE user_id = ?",
+            (user_id,),
+        )
+        return self._db.execute("DELETE FROM profile_facts WHERE user_id = ?", (user_id,)).rowcount
+
+    # --- the end of a session --------------------------------------------------------------------------
 
     def end_session(self, session_id: str) -> bool:
         """``/end``: the session goes now, with everything it holds. False: it was already gone."""
@@ -112,21 +208,25 @@ class MemoryStore:
         if write.message.confirmation.outcome in ("released", "cancelled"):
             raise ValueError("a release or a cancel goes through `release` or `cancel` (D37)")
         slot = None if write.slot is None else write.slot.model_dump_json()
+        deferred = None if write.deferred is None else write.deferred.model_dump_json()
         with self._write():
             changed = self._db.execute(
-                "UPDATE session_state SET pending_action = :slot, summary = coalesce(:summary, summary),"
+                "UPDATE session_state SET pending_action = :slot, deferred_incident = :deferred,"
+                " summary = coalesce(:summary, summary),"
                 " updated_at = :now, slot_version = slot_version + (pending_action IS NOT :slot)"
                 " WHERE session_id = :session AND slot_version = :read",
-                {"slot": slot, "summary": write.summary, "now": _text(write.now), "session": write.session_id,
+                {"slot": slot, "deferred": deferred, "summary": write.summary, "now": _text(write.now), "session": write.session_id,
                  "read": write.read_version},
             ).rowcount
             if not changed:
                 return self._why_not(write.session_id)
             self._append(write)
+            self._save_profile(write)
         return Commit.COMMITTED
 
     def release(self, write: TurnWrite) -> Commit:
-        """``confirm TOKEN``: COMMITTED only for the one request that empties the slot (D37)."""
+        """``confirm TOKEN``: COMMITTED only for the one request that empties the slot (D37). An incident is
+        saved with it."""
         return self._clear(write, "released")
 
     def cancel(self, write: TurnWrite) -> Commit:
@@ -144,6 +244,8 @@ class MemoryStore:
             if not cleared:
                 return self._why_not(write.session_id)
             self._append(write)
+            if outcome == "released" and isinstance(write.message.confirmation.action, PendingIncident):
+                self._save_incident(write, write.message.confirmation.action)
         return Commit.COMMITTED
 
     def _append(self, write: TurnWrite) -> None:
@@ -159,6 +261,36 @@ class MemoryStore:
                 " VALUES (?, ?, ?, ?, ?, ?)",
                 (message_id, write.session_id, turn, role, text, _text(write.now)),
             )
+
+    def _save_profile(self, write: TurnWrite) -> None:
+        """Upsert each fact for the session's user. An equal value keeps its row, and its first excerpt."""
+        for fact in write.profile:
+            cited = self._db.execute(
+                "SELECT 1 FROM messages WHERE message_id = ? AND session_id = ? AND role = 'user'",
+                (fact.source_message_id, write.session_id),
+            ).fetchone()
+            if cited is None:
+                raise ValueError(f"a profile fact cites {fact.source_message_id!r}, no user message of this session")
+            self._db.execute(
+                "INSERT INTO profile_facts (user_id, key, value, source_message_id, source_excerpt, created_at)"
+                " SELECT user_id, :key, :value, :source, :excerpt, :now FROM session_state WHERE session_id = :session"
+                " ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value,"
+                " source_message_id = excluded.source_message_id, source_excerpt = excluded.source_excerpt,"
+                " created_at = excluded.created_at WHERE profile_facts.value IS NOT excluded.value",
+                {"key": fact.key, "value": fact.value, "source": fact.source_message_id, "excerpt": fact.excerpt,
+                 "now": _text(write.now), "session": write.session_id},
+            )
+
+    def _save_incident(self, write: TurnWrite, pending: PendingIncident) -> None:
+        """What the user confirmed, word for word, for the session's user."""
+        incident = pending.incident
+        self._db.execute(
+            "INSERT INTO incidents (user_id, incident_id, service, symptom, root_cause, fix, evidence, occurred_at,"
+            " confirmed_at, session_id) SELECT user_id, ?, ?, ?, ?, ?, ?, ?, ?, session_id FROM session_state"
+            " WHERE session_id = ?",
+            (pending.incident_id, incident.service, incident.symptom, incident.root_cause, incident.fix,
+             incident.evidence, _text(incident.occurred_at), _text(write.now), write.session_id),
+        )
 
     def _why_not(self, session_id: str) -> Commit:
         exists = self._db.execute("SELECT 1 FROM session_state WHERE session_id = ?", (session_id,)).fetchone()

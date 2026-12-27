@@ -30,8 +30,8 @@ START = datetime(2026, 1, 1, tzinfo=UTC)
 # Written here again: a change of wording must be a decision, not a side effect.
 CANCELLED = "Cancelled: the held commands were discarded, and nothing was released."
 NOTHING = (
-    "There is nothing to confirm or cancel. Held commands expire, are replaced by newer ones, and are "
-    "released only once. Ask for them again if you still need them."
+    "There is nothing to confirm or cancel. What waits for a confirmation expires, is replaced by something "
+    "newer, and is confirmed only once. Ask for it again if you still need it."
 )
 WRONG = (
     "Nothing was released: this is not the exact confirmation of the held commands, which are still "
@@ -128,12 +128,13 @@ def test_an_outcome_round_trips_and_never_has_the_message() -> None:
 @pytest.mark.parametrize("build", [
     lambda action: Released(),
     lambda action: Released(action=action, slot=action),
-    lambda action: Cancelled(action_id=action.action_id, slot=action),
+    lambda action: Cancelled(action_id=action.action_id, action_type=action.type, slot=action),
     lambda action: NothingToConfirm(action_id=action.action_id),
     lambda action: NothingToConfirm(expired_by=ExpiredBy.TIME),
-    lambda action: WrongToken(action_id=action.action_id),
-    lambda action: WrongToken(action_id=action.action_id, expired_by=ExpiredBy.TIME),
-    lambda action: WrongToken(action_id="another", slot=action),
+    lambda action: WrongToken(action_id=action.action_id, action_type=action.type),
+    lambda action: WrongToken(action_id=action.action_id, slot=action),
+    lambda action: WrongToken(action_id=action.action_id, action_type=action.type, expired_by=ExpiredBy.TIME),
+    lambda action: WrongToken(action_id="another", action_type=action.type, slot=action),
     lambda action: Proceed(action_id=action.action_id, slot=action, expired_by=ExpiredBy.TURNS),
     lambda action: Proceed(action_id=action.action_id),
     lambda action: Proceed(slot=action),

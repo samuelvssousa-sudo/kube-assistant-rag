@@ -1,5 +1,6 @@
-"""The fixed texts of the output guard and of the confirmation (architecture §3.2, §3.3): the notices
-after an answer, the warning line of a held command, and the replies that don't need the LLM.
+"""The fixed texts of the output guard, of the confirmation and of the memory (architecture §3.2, §3.3,
+§4): the notices after an answer, the warning line of a held command, and the replies that don't need
+the LLM.
 
 One wording per notice, in this module only, as ``describe`` is the only wording of a version fact
 (the version notices are ``describe(fact)`` itself). The LLM never writes any of them.
@@ -21,7 +22,11 @@ from kube_assistant.schemas.guard import (
     Notice,
     NoticeKind,
     PendingAction,
+    PendingIncident,
+    PendingType,
 )
+from kube_assistant.schemas.incident import IncidentDraft
+from kube_assistant.schemas.llm_output import ProfileKey
 
 _FIXED = {
     NoticeKind.ESCALATION: (
@@ -73,37 +78,113 @@ def commands_omitted(count: int) -> Notice:
     ))
 
 
+# --- the profile (architecture §4) ---------------------------------------------------------------
+
+_PROFILE_LABELS: dict[ProfileKey, str] = {"cluster_version": "cluster version", "cloud_provider": "cloud provider"}
+_PROVIDER_NAMES = {"aws": "AWS", "gcp": "Google Cloud", "azure": "Azure"}
+
+
+def _profile_value(key: ProfileKey, value: str) -> str:
+    return _PROVIDER_NAMES.get(value, value) if key == "cloud_provider" else value
+
+
+def profile_saved(key: ProfileKey, value: str, previous: str | None) -> Notice:
+    """A fact the user stated, now in the profile: visible, so a misreading is cheap to undo."""
+    was = "" if previous is None else f"was {_profile_value(key, previous)}; "
+    return Notice(kind=NoticeKind.PROFILE_SAVED, text=(
+        f"Saved to your profile: {_PROFILE_LABELS[key]} {_profile_value(key, value)} ({was}`/forget profile` to undo)"
+    ))
+
+
+def profile_ask(key: ProfileKey, pasted: str | None) -> Notice:
+    """Nothing was saved. ``pasted``: the value seen only in pasted text; None: the message was ambiguous."""
+    label = _PROFILE_LABELS[key]
+    if pasted is None:
+        reason = f"I didn't save your {label}: your message names more than one, or says which one it isn't."
+    else:
+        reason = f"I saw {_profile_value(key, pasted)} in what you pasted, but not where it states your {label}, so it wasn't saved."
+    return Notice(kind=NoticeKind.PROFILE_ASK, text=f"{reason} What is your {label}? Type it, and it will be saved.")
+
+
+# --- the incidents (architecture §4) -------------------------------------------------------------
+
+def incident_confirmation(pending: PendingIncident) -> Notice:
+    """The diagnosis as it would be saved, with what it rests on (D21): only the user can vouch for it."""
+    return Notice(kind=NoticeKind.INCIDENT_CONFIRMATION, text=(
+        "This diagnosis can be saved to your incident history, for later conversations:\n"
+        f"{incident_lines(pending.incident)}\n"
+        "The assistant wrote it, so save it only if it is right. To save it, reply with exactly: "
+        f"confirm {pending.token}\n"
+        f"This works for your next {CONFIRMATION_TURNS} messages or {CONFIRMATION_MINUTES} minutes."
+    ))
+
+
+def incident_lines(incident: IncidentDraft) -> str:
+    """The fields, one per line. The evidence is the user's own text, pasted logs included: in a code span,
+    so none of it is read as Markdown."""
+    fence = "`" * (1 + max(map(len, re.findall("`+", incident.evidence)), default=0))
+    return "\n".join([
+        f"- Service: {incident.service}",
+        f"- Symptom: {incident.symptom}",
+        f"- Root cause: {incident.root_cause}",
+        f"- Fix: {incident.fix or 'not known yet'}",
+        f"- Evidence, from your messages: {fence} {incident.evidence} {fence}",
+    ])
+
+
 # --- the replies to a confirmation (architecture §3.3) ------------------------------------------
 
-CANCELLED = "Cancelled: the held commands were discarded, and nothing was released."
+CANCELLED: dict[PendingType, str] = {
+    "l2_command": "Cancelled: the held commands were discarded, and nothing was released.",
+    "save_incident": "Cancelled: the incident was not saved.",
+}
 NOTHING_TO_CONFIRM = (
-    "There is nothing to confirm or cancel. Held commands expire, are replaced by newer ones, and are "
-    "released only once. Ask for them again if you still need them."
+    "There is nothing to confirm or cancel. What waits for a confirmation expires, is replaced by something "
+    "newer, and is confirmed only once. Ask for it again if you still need it."
 )
-WRONG_TOKEN = (
-    "Nothing was released: this is not the exact confirmation of the held commands, which are still "
-    "waiting. Send only the confirmation written in the warning, with nothing before or after it, or "
-    "send: cancel"
-)
-WRONG_TOKEN_EXPIRED = (
-    "Nothing was released: this is not the exact confirmation of the held commands, and it was the last "
-    "message they waited for. Ask for them again if you still need them."
-)
+WRONG_TOKEN: dict[PendingType, str] = {
+    "l2_command": (
+        "Nothing was released: this is not the exact confirmation of the held commands, which are still "
+        "waiting. Send only the confirmation written in the warning, with nothing before or after it, or "
+        "send: cancel"
+    ),
+    "save_incident": (
+        "Nothing was saved: this is not the exact confirmation of the incident, which is still waiting. Send "
+        "only the confirmation written below it, with nothing before or after it, or send: cancel"
+    ),
+}
+WRONG_TOKEN_EXPIRED: dict[PendingType, str] = {
+    "l2_command": (
+        "Nothing was released: this is not the exact confirmation of the held commands, and it was the last "
+        "message they waited for. Ask for them again if you still need them."
+    ),
+    "save_incident": (
+        "Nothing was saved: this is not the exact confirmation of the incident, and it was the last message it "
+        "waited for. Ask to save it again if you still want it."
+    ),
+}
 
 
 def reply(outcome: MessageOutcome) -> str | None:
     """The whole answer of a turn that skips the LLM; None: a normal turn."""
     match outcome.outcome:
         case "released":
-            return released(outcome.action)
+            action = outcome.action
+            return incident_saved(action) if isinstance(action, PendingIncident) else released(action)
         case "cancelled":
-            return CANCELLED
+            return CANCELLED[outcome.action_type]
         case "nothing_to_confirm":
             return NOTHING_TO_CONFIRM
         case "wrong_token":
-            return WRONG_TOKEN if outcome.slot else WRONG_TOKEN_EXPIRED
+            return (WRONG_TOKEN if outcome.slot else WRONG_TOKEN_EXPIRED)[outcome.action_type]
         case "proceed":
             return None
+
+
+def incident_saved(pending: PendingIncident) -> str:
+    """The reply is shown only after the row is written (D37), so it never says so of a lost race."""
+    return (f"Saved to your incident history as {pending.incident_id}:\n{incident_lines(pending.incident)}\n"
+            f"To undo it: `/forget {pending.incident_id}`")
 
 
 def released(action: PendingAction) -> str:

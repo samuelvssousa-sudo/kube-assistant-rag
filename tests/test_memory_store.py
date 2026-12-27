@@ -8,7 +8,7 @@ from datetime import timedelta, timezone
 from pathlib import Path
 
 import pytest
-from memory_helpers import PATTERNS, ROOT, SECOND, START, action, answer, dump, session_with_action, turn
+from memory_helpers import PATTERNS, ROOT, SECOND, START, DiesAt, action, answer, dump, session_with_action, turn
 from pydantic import ValidationError
 
 from kube_assistant import memory
@@ -47,7 +47,7 @@ def test_the_connection_is_configured(store: MemoryStore) -> None:
 
 
 # A migration that some database has run is never edited (migrations.py): a change is a new one.
-PINNED = ["0da851e59bbc303e"]
+PINNED = ["0da851e59bbc303e", "3b993338ee98f10e"]
 
 
 def test_the_migrations_already_written_are_not_edited() -> None:
@@ -124,7 +124,7 @@ def test_a_turn_stores_both_messages_redacted(path: Path, store: MemoryStore) ->
 def memory_state(slot=None) -> SessionState:
     """A session as step 2 reads it, without a database: the checks of the type don't need one."""
     return SessionState(session_id="s1", user_id="user-1", started_at=START, updated_at=START, summary=None,
-                        slot=slot, slot_version=0)
+                        slot=slot, slot_version=0, deferred=None)
 
 
 def test_a_raw_message_is_a_type_error() -> None:
@@ -195,23 +195,6 @@ def test_a_fixed_reply_cannot_come_with_an_answer() -> None:
 
 
 # --- aborted ------------------------------------------------------------------------------------------
-
-class DiesAt:
-    """A connection that raises at its n-th statement of a turn, as a process that dies there."""
-
-    def __init__(self, db: sqlite3.Connection, at: int) -> None:
-        self.db, self.at, self.seen = db, at, 0
-
-    def execute(self, sql: str, *parameters):
-        if not sql.startswith(("BEGIN", "ROLLBACK")):
-            self.seen += 1
-            if self.seen == self.at:
-                raise RuntimeError("died here")
-        return self.db.execute(sql, *parameters)
-
-    def __getattr__(self, name: str):
-        return getattr(self.db, name)
-
 
 @pytest.mark.parametrize("door", ["commit_turn", "release"])
 def test_a_turn_that_dies_at_any_statement_leaves_no_row(path: Path, store: MemoryStore, door: str) -> None:
@@ -360,7 +343,11 @@ def test_times_are_stored_in_one_format_that_sorts_as_time() -> None:
 # --- the package --------------------------------------------------------------------------------------
 
 def test_the_api_is_exactly_what_the_package_exports() -> None:
-    assert sorted(memory.__all__) == memory.__all__ == ["CONFLICT_REPLIES", "Commit", "MemoryStore", "MemoryStoreError"]
+    assert sorted(memory.__all__) == memory.__all__ == [
+        "CONFLICT_REPLIES", "Commit", "IncidentUpdate", "MemorySettings", "MemoryStore", "MemoryStoreError",
+        "ProfileUpdate", "check", "check_incident", "incident_updates", "load_memory_settings", "profile_updates",
+        "relevant_incidents",
+    ]
 
 
 def test_the_other_runtime_modules_import_only_the_public_api() -> None:
@@ -388,6 +375,6 @@ def test_preprocess_and_the_store_agree_on_what_is_redacted(path: Path, store: M
     state = store.open_session("s1", "user-1", START)
     step_1 = preprocess(f"confirm {secret}", state.slot, START, PATTERNS)
     write = TurnWrite(session_id="s1", read_version=0, user_message_id="u", assistant_message_id="a",
-                      message=step_1, answer=None, slot=None, now=START)
+                      message=step_1, answer=None, slot=None, deferred=None, now=START)
     assert store.commit_turn(write) is Commit.COMMITTED
     assert "FAKE-s3cr3t-value" not in repr(dump(path))

@@ -1,0 +1,43 @@
+# What the profile's provenance check reads (memory/provenance.py; docs/02-architecture.md §4, D45-D48).
+#
+# The keys and the canonical providers are a closed list in code (schemas/profile.py): this file says
+# how each is recognized, not which exist. Loading refuses a missing or unknown key or provider, a word
+# of two providers, an invalid regex and a regex without the group `value`, naming the entry at fault.
+#
+#   excerpt_length   the most characters of the excerpt kept with a fact, at most 120 (§4)
+#   patterns         per key: where pasted text states it. Python syntax; the named group `value` is the
+#                    value. A pattern runs on each pasted block alone, and its match starts at the key
+#                    that makes it count: the excerpt keeps that word. Text outside every pattern never
+#                    counts, even when the value is in it (`image: nginx:1.31`).
+#   providers        the words that name each provider, typed or pasted (D46): whole words, case and
+#                    blanks ignored. A candidate is normalized with them too.
+#
+# Not patterns, on purpose: the VERSION column of `kubectl get nodes` (the kubelet's version, §4), the
+# client's version of `kubectl version`, and any `image:`.
+# `Server Version:` needs the `v` that kubectl always prints: `docker info` writes `Server Version: 24.0.7`.
+# Cost: each regex starts with a literal and bounds what it skips, so the check stays linear.
+
+version: 1
+
+profile:
+  excerpt_length: 120
+
+  patterns:
+    cluster_version:
+      - name: server-version
+        regex: '(?m)^[ \t]*Server Version:[ \t]*(?P<value>v\d+\.\d+(?:\.\d+)?)'
+      - name: server-version-info
+        regex: '(?m)^[ \t]*Server Version:[ \t]*version\.Info\{[^}\n]{0,400}?GitVersion:"(?P<value>v?\d+\.\d+(?:\.\d+)?)'
+      - name: server-version-json
+        regex: '"serverVersion"[ \t]*:[ \t]*\{[^}]{0,2000}?"gitVersion"[ \t]*:[ \t]*"(?P<value>v?\d+\.\d+(?:\.\d+)?)'
+      - name: server-version-yaml
+        regex: '(?m)^serverVersion:[ \t]*\r?\n(?:[ \t]+[^\n]*\n){0,20}?[ \t]+gitVersion:[ \t]*["'']?(?P<value>v?\d+\.\d+(?:\.\d+)?)'
+    cloud_provider:
+      # `providerID: aws:///…` (get -o yaml), `"providerID": "gce://…"` (-o json), `ProviderID:  azure:///…` (describe).
+      - name: provider-id
+        regex: '[Pp]roviderID"?[ \t]*:[ \t]*["'']?(?P<value>aws|gce|azure):/{2,3}'
+
+  providers:
+    aws: [aws, amazon, amazon web services, eks, amazon eks]
+    gcp: [gcp, google cloud, google cloud platform, gke, google kubernetes engine, gce]
+    azure: [azure, microsoft azure, aks, azure kubernetes service]

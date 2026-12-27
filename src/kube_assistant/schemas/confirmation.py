@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
-from kube_assistant.schemas.guard import PendingAction
+from kube_assistant.schemas.guard import Pending, PendingType
 from kube_assistant.strict_model import StrictModel
 
 
@@ -22,10 +22,10 @@ class ExpiredBy(StrEnum):
 
 
 class Released(StrictModel):
-    """`confirm TOKEN`: code renders the commands, and the turn skips to step 10."""
+    """`confirm TOKEN`: code renders the commands, or saves the incident, and the turn skips to step 10."""
 
     outcome: Literal["released"] = "released"
-    action: PendingAction
+    action: Pending
     slot: None = None
 
     @property
@@ -36,6 +36,7 @@ class Released(StrictModel):
 class Cancelled(StrictModel):
     outcome: Literal["cancelled"] = "cancelled"
     action_id: str
+    action_type: PendingType                # what was discarded: the reply names it
     slot: None = None
 
 
@@ -59,7 +60,7 @@ class _TookATurn(StrictModel):
 
     action_id: str | None = None            # of the action before the message; None: there was none
     expired_by: ExpiredBy | None = None
-    slot: PendingAction | None = None
+    slot: Pending | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> _TookATurn:
@@ -75,6 +76,7 @@ class WrongToken(_TookATurn):
 
     outcome: Literal["wrong_token"] = "wrong_token"
     action_id: str
+    action_type: PendingType                # the reply names it, also when the slot is now empty
     expired_by: Literal[ExpiredBy.TURNS] | None = None
 
 
