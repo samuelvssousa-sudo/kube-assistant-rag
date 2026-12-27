@@ -49,7 +49,7 @@ class Rejection(StrEnum):
 
     NOT_STATED = "not_stated"                           # nowhere in the user's messages: made up
     PASTED_WITHOUT_PATTERN = "pasted_without_pattern"   # only in pasted text, outside the key's patterns
-    AMBIGUOUS = "ambiguous"                             # stated with another value or after a negation (D45)
+    AMBIGUOUS = "ambiguous"                             # stated with another value after a negation, or in a question (D45)
     CONTRADICTED = "contradicted"                       # the newest statement names another value (D47)
     INVALID_VALUE = "invalid_value"                     # not a version, or not a provider of the list
 

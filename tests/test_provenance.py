@@ -83,7 +83,7 @@ def test_the_newest_statement_decides_and_older_ones_are_read_only_without_it() 
 
 @pytest.mark.parametrize("text", [
     "1.31", "v1.31", "1.31.4", "v1.31.4", "V1.31.4", "We're on 1.31.", "(1.31)", "on 1.31, then", "`v1.31.4`",
-    "on 1.31.x", "on 1.31!", "on 1.31?\nthanks",
+    "on 1.31.x", "on 1.31!", "on 1.31. why?", "why?\non 1.31",
 ])
 def test_an_isolated_version_is_a_statement(text: str) -> None:
     assert isinstance(decide(text), Accepted)
@@ -100,8 +100,9 @@ def test_a_version_inside_something_else_is_not(text: str) -> None:
 @pytest.mark.parametrize("text", [
     "not 1.31", "we aren't on 1.31", "we aren’t on 1.31", "never 1.31", "no longer on 1.31", "instead of 1.31",
     "it cannot be 1.31", "1.30 or 1.31", "from 1.30 to v1.31.2",
+    "on 1.31?\nthanks", "is it 1.31 ?", "(is it 1.31?) maybe", "\"1.31?\" they said", "1.31?!", "1.31??", "`1.31`?",
 ])
-def test_a_negation_before_the_value_or_another_value_in_the_sentence_is_ambiguous(text: str) -> None:
+def test_a_negation_before_the_value_another_value_or_a_question_is_ambiguous(text: str) -> None:
     assert decide(text).reason is Rejection.AMBIGUOUS
 
 
@@ -226,6 +227,8 @@ def test_two_accepted_values_of_one_key_write_neither_and_ask() -> None:
 
 @pytest.mark.parametrize("decision, stored, asks", [
     (_rejected(Rejection.AMBIGUOUS), None, "names more than one"),
+    (_rejected(Rejection.AMBIGUOUS), "1.30", "or asks a question"),
+    (_rejected(Rejection.AMBIGUOUS), "1.31", None),                         # "why does it fail in 1.31?"
     (_rejected(Rejection.AMBIGUOUS, "m0"), None, None),                     # an older message: asked then
     (_rejected(Rejection.PASTED_WITHOUT_PATTERN), None, "I saw 1.31 in what you pasted"),
     (_rejected(Rejection.PASTED_WITHOUT_PATTERN), "1.31", None),            # already the profile's value
@@ -233,7 +236,7 @@ def test_two_accepted_values_of_one_key_write_neither_and_ask() -> None:
     (_rejected(Rejection.NOT_STATED, None), None, None),                     # made up: only the trace knows
     (_rejected(Rejection.CONTRADICTED), None, None),
     (_rejected(Rejection.INVALID_VALUE, None, "latest"), None, None),
-], ids=["ambiguous", "ambiguous-before", "pasted", "pasted-stored", "pasted-before", "invented", "contradicted", "invalid"])
+], ids=["ambiguous", "ambiguous-other", "ambiguous-stored", "ambiguous-before", "pasted", "pasted-stored", "pasted-before", "invented", "contradicted", "invalid"])
 def test_a_rejection_asks_only_about_the_current_message(decision: Rejected, stored: str | None, asks: str | None) -> None:
     update = profile_updates([decision], [_fact("cluster_version", stored)] if stored else [], "m1")
     assert update.writes == ()
@@ -270,8 +273,9 @@ def _decide_on(text: str) -> None:
     "serverVersion:\n  compiler: gc\n",                                      # a YAML key without its gitVersion
     '{"serverVersion": {"major": "1", "providerID": "aws\n',                 # JSON that never closes
     "Server Version: version.Info{Major:\"1\", ",                            # the old format, never closed
+    "1.31?) ", "1.31?????",                                                  # questions, and marks that end none
     "[REDACTED:password]1.31 ",                                              # marks around the value
-], ids=["sentence", "values", "sentences", "urls", "yaml", "json", "info", "marks"])
+], ids=["sentence", "values", "sentences", "urls", "yaml", "json", "info", "questions", "question-marks", "marks"])
 def test_the_check_is_linear_in_the_length_of_the_messages(unit: str) -> None:
     small = unit * 1_500
     assert growth(_decide_on, small, small * 4) < GROWTH_BOUND

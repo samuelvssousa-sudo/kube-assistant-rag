@@ -96,7 +96,7 @@ def test_two_tabs_that_state_two_values_end_with_the_last_one_written(path: Path
 def test_a_turn_that_lost_the_race_writes_no_fact(path: Path, store: MemoryStore) -> None:
     """D37 and D42: another tab released the action, so the slow turn and its profile fact are not written."""
     state = session_with_action(store, "s1")
-    slow = profile_turn(store, state, "we're on 1.31, what does it do?", START + SECOND, "slow", VERSION)
+    slow = profile_turn(store, state, "we're on 1.31. What does it do?", START + SECOND, "slow", VERSION)
     assert slow.profile
     assert store.release(turn(state, "confirm 7f3a", START + SECOND, "tab")) is Commit.COMMITTED
     assert store.commit_turn(slow) is Commit.SLOT_CHANGED

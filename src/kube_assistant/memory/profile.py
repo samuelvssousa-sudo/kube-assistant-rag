@@ -6,7 +6,7 @@
   so the stored reply says what was saved.
 * **Two accepted values of one key in one turn: neither**, and the user is asked.
 * **A rejection asks the user only when the current message caused it**: an ambiguous statement, or a
-  value seen only in what was pasted, in this message. A made-up value (`not_stated`), another value
+  value seen only in what was pasted, in this message, unless it is the stored value already. A made-up value (`not_stated`), another value
   (`contradicted`) or an invalid one changes nothing the user sees: the trace keeps the reason.
 """
 
@@ -48,7 +48,9 @@ def profile_updates(
             if fact.value != stored.get(key):
                 writes.append(fact)
                 notices.append(profile_saved(key, fact.value, stored.get(key)))
-        elif accepted or _here(of_key, Rejection.AMBIGUOUS, current_message_id):
+        elif accepted or any(
+            decision.value != stored.get(key) for decision in _here(of_key, Rejection.AMBIGUOUS, current_message_id)
+        ):
             notices.append(profile_ask(key, None))
         elif pasted := [
             decision.value for decision in _here(of_key, Rejection.PASTED_WITHOUT_PATTERN, current_message_id)

@@ -100,7 +100,8 @@ def profile_ask(key: ProfileKey, pasted: str | None) -> Notice:
     """Nothing was saved. ``pasted``: the value seen only in pasted text; None: the message was ambiguous."""
     label = _PROFILE_LABELS[key]
     if pasted is None:
-        reason = f"I didn't save your {label}: your message names more than one, or says which one it isn't."
+        reason = (f"I didn't save your {label}: your message names more than one, "
+                  "says which one it isn't, or asks a question.")
     else:
         reason = f"I saw {_profile_value(key, pasted)} in what you pasted, but not where it states your {label}, so it wasn't saved."
     return Notice(kind=NoticeKind.PROFILE_ASK, text=f"{reason} What is your {label}? Type it, and it will be saved.")

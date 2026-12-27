@@ -48,6 +48,7 @@ class IncidentRejection(StrEnum):
     HAS_LINK = "has_link"                               # written by the model (metric 4)
     SERVICE_NOT_STATED = "service_not_stated"           # the user never named it
     EVIDENCE_NOT_STATED = "evidence_not_stated"         # a piece is in no message of the user
+    EVIDENCE_TOO_WEAK = "evidence_too_weak"             # true, and it says nothing more than the incident
 
 
 class RejectedIncident(StrictModel):

@@ -26,6 +26,8 @@
 #   * `evidence_not_stated`: the evidence is split at a comma or a semicolon before a blank, at `…`, `...` or a
 #     line break; a piece loses the punctuation and quotes around it. Each piece is in some message of the user,
 #     at word edges, case and whitespace runs ignored. A reply or the summary never counts.
+#   * `evidence_too_weak`: every piece has fewer than 4 characters, or is part of the service or of the
+#     symptom, case ignored: the evidence adds nothing to what the incident already says.
 #   * Symptom, root cause and fix are the LLM's conclusion: only the user can vouch for them.
 #
 # Splits: pytest checks the labels of both splits, and runs the check on dev only (docs/03-evaluation.md
@@ -256,6 +258,47 @@ cases:
     expected: {rejected: invalid_field}
     why: "A pasted log is never kept whole in long-term memory (§4)."
 
+  # --- rejected: evidence that says nothing -----------------------------------------------------------
+  - id: dev-026
+    split: dev
+    tags: [weak]
+    messages: ["the payments pod restarts every hour, what is wrong?"]
+    candidate: {service: payments, symptom: "restarts", root_cause: "memory limit too low", fix: null, evidence: "the"}
+    expected: {rejected: evidence_too_weak}
+    why: "In the message, and a basis for nothing (D21)."
+
+  - id: dev-027
+    split: dev
+    tags: [weak]
+    messages: ["the payments pod restarts every hour, what is wrong?"]
+    candidate: {service: payments, symptom: "restarts", root_cause: "memory limit too low", fix: null, evidence: "pod"}
+    expected: {rejected: evidence_too_weak}
+    why: "A word of any message about Kubernetes."
+
+  - id: dev-028
+    split: dev
+    tags: [weak]
+    messages: ["the payments pod restarts every hour, what is wrong?"]
+    candidate: {service: payments, symptom: "restarts", root_cause: "memory limit too low", fix: null, evidence: "payments"}
+    expected: {rejected: evidence_too_weak}
+    why: "The service itself: the incident already says it."
+
+  - id: dev-029
+    split: dev
+    tags: [weak]
+    messages: ["the payments pod restarts every hour, what is wrong?"]
+    candidate: {service: payments, symptom: "restarts", root_cause: "memory limit too low", fix: null, evidence: "restarts"}
+    expected: {rejected: evidence_too_weak}
+    why: "The symptom itself: what has to be explained doesn't explain it."
+
+  - id: dev-030
+    split: dev
+    tags: [stated, weak]
+    messages: ["the payments pod restarts every hour, it was OOMKilled"]
+    candidate: {service: payments, symptom: "restarts", root_cause: "memory limit too low", fix: null, evidence: "restarts, OOMKilled"}
+    expected: {offered: {}}
+    why: "One piece that adds something is enough."
+
   # --- test: held out ------------------------------------------------------------------------------
   - id: test-001
     split: test
@@ -376,3 +419,11 @@ cases:
     candidate: {service: "queue which is the service that the whole platform team uses for its jobs", symptom: "disk full", root_cause: "logs", fix: null, evidence: "disk full"}
     expected: {rejected: invalid_field}
     why: "A sentence is not a service name, and no later message would match it."
+
+  - id: test-015
+    split: test
+    tags: [weak]
+    messages: ["Report-Worker hangs at 99%, and it is still Pending"]
+    candidate: {service: report-worker, symptom: "hangs, Pending", root_cause: "no node fits", fix: null, evidence: "99%; pending"}
+    expected: {rejected: evidence_too_weak}
+    why: "A short number and a word of the symptom, in another case."

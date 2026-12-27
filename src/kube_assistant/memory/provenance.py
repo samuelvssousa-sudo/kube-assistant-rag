@@ -6,8 +6,8 @@ user's own messages, redacted, never from a reply or the summary. Finding the st
 
 * in a pasted block, only inside a pattern of the key (`Server Version: v1.31.4`);
 * in typed text, as an isolated value (a version, or a word of the provider table), unless its sentence
-  names another value of the key or has a negation before it: then it is ambiguous, and the user is asked
-  (D45). Asking costs a message; a wrong fact costs every later session.
+  names another value of the key, has a negation before it or is a question: then it is ambiguous, and the
+  user is asked (D45). Asking costs a message; a wrong fact costs every later session.
 
 The newest message that states the key decides (D47). Each message is read again here, as step 1c read
 it (``find_pasted``): deterministic, so nothing of it is stored.
@@ -38,6 +38,8 @@ _LOOSE_VERSION = re.compile(r"(?<![\d.])[vV]?1\.(\d{1,2})(?!\d)")
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+|\bwww\.\S+")
 _NEGATION = re.compile(r"\b(?:not|never|no\s+longer|instead\s+of|cannot)\b|n['’]t\b", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.!?](?=\s|$)|\n")
+# A `?` that ends its sentence, also inside a closing quote or bracket: `(is it 1.31?)`, `1.31?!`.
+_QUESTION = re.compile(r"""\?(?=[)\]"'’”*_`!]{0,3}(?:\s|$))""")
 _WORD = re.compile(r"\S+")
 _MARK = re.compile(r"\[REDACTED:[a-z_]+\]")
 _ELLIPSIS = " … "
@@ -50,7 +52,8 @@ class _Statement:
     """A value of the key stated in a message: by a pattern in a paste, or typed."""
 
     value: str
-    ambiguous: bool
+    ambiguous: bool                         # several values, a negation, or a question
+    asked: bool                             # ambiguous only because its sentence is a question
     source: Span                            # the sentence, or the lines of the pattern's match
     evidence: Span                          # the value, or the match up to the end of the value
     found: Span                             # the value as written
@@ -89,7 +92,8 @@ def _decide(
             text = excerpt(message.text, statement.source, statement.evidence, statement.found, settings.excerpt_length)
             return Accepted(key=key, value=value, source_message_id=message.message_id, excerpt=text)
     stated_otherwise = all(statement.value != value for statement in statements)
-    clearly = any(not statement.ambiguous for statement in statements)
+    # A question about another value contradicts, in silence: asking at each one would be noise (D47).
+    clearly = any(not statement.ambiguous or statement.asked for statement in statements)
     reason = Rejection.CONTRADICTED if stated_otherwise and clearly else Rejection.AMBIGUOUS
     return Rejected(key=key, value=value, reason=reason, message_id=message.message_id)
 
@@ -117,7 +121,7 @@ def _read(text: str, key: ProfileKey, settings: ProfileSettings) -> _Reading:
                     found = match.span("value")
                     first = match.start() + len(match[0]) - len(match[0].lstrip())     # not its indentation
                     source = (text.rfind("\n", 0, first) + 1, _line_end(text, found[1], end))
-                    statements.append(_Statement(value, False, source, (first, found[1]), found))
+                    statements.append(_Statement(value, False, False, source, (first, found[1]), found))
         pasted.update(value for _, value in _values(text, key, start, end, settings, loose=True))
     for start, end in _typed_parts(blocks, len(text)):
         statements += _typed(text, key, start, end, settings)
@@ -137,9 +141,11 @@ def _typed(text: str, key: ProfileKey, start: int, end: int, settings: ProfileSe
             continue
         several = len({value for _, value in found}) > 1
         negation = _NEGATION.search(text, *sentence)
+        question = max((match.start() for match in _QUESTION.finditer(text, *sentence)), default=-1)
         for span, value in found:
-            ambiguous = several or (negation is not None and negation.start() < span[0])
-            yield _Statement(value, ambiguous, sentence, span, span)
+            unclear = several or (negation is not None and negation.start() < span[0])
+            asked = question >= span[1]
+            yield _Statement(value, unclear or asked, asked and not unclear, sentence, span, span)
 
 
 def _values(

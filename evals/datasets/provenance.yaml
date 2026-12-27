@@ -23,12 +23,13 @@
 #     `1.31.` at the end of a sentence; not `11.31`, `1.310`, `nginx:1.31`, `app-1.31`, `1.31.4.5`,
 #     `v1.31-rc`, nor inside a path or a URL), or a provider word of the closed synonym table.
 #   * A typed statement is ambiguous when its sentence names more than one value of the key, or has a
-#     negation (not, n't, never, no longer, instead of, cannot) before it. A sentence ends at a line
-#     break, or at `.`, `!` or `?` followed by a blank or the end.
+#     negation (not, n't, never, no longer, instead of, cannot) before it, or is a question: a `?` ends it,
+#     maybe with a closing quote or bracket after. A sentence ends at a line break, or at `.`, `!` or `?`
+#     followed by a blank or the end.
 #   * The newest message with a statement of the key decides: accepted if it states the value (also
 #     when another statement is ambiguous), ambiguous if it states the value only ambiguously,
-#     `contradicted` if it states only other values without ambiguity, ambiguous otherwise. Older
-#     messages are read only when a newer one has no statement of the key.
+#     `contradicted` if it states only other values without ambiguity, or asks about one of them,
+#     ambiguous otherwise. Older messages are read only when a newer one has no statement of the key.
 #   * With no statement anywhere: `pasted_without_pattern` if the value is in a pasted block (a version
 #     with its digits not part of a longer number, a provider word), else `not_stated`.
 #   * A value that doesn't normalize (`minor_version` of R2; a provider not in the table): `invalid_value`.
@@ -639,6 +640,62 @@ cases:
     candidate: {key: cluster_version, value: "1.31"}
     expected: {accepted: {value: "1.31", message: 0, excerpt: "we're on 1.31"}}
     why: "Docker's version states nothing about the cluster, so it doesn't contradict what the user typed."
+
+  - id: dev-057
+    split: dev
+    tags: [typed, ambiguous]
+    messages: ["Is 1.31 supported by EKS?"]
+    candidate: {key: cluster_version, value: "1.31"}
+    expected: {rejected: ambiguous}
+    why: "A question about a version doesn't say that the cluster runs it (D45)."
+
+  - id: dev-058
+    split: dev
+    tags: [typed, ambiguous, provider]
+    messages: ["Is 1.31 supported by EKS?"]
+    candidate: {key: cloud_provider, value: "aws"}
+    expected: {rejected: ambiguous}
+    why: "The same question names a provider, and doesn't say that the cluster is there."
+
+  - id: dev-059
+    split: dev
+    tags: [typed, ambiguous]
+    messages: ["Kubernetes 1.31 docs say X, but which version am I on?"]
+    candidate: {key: cluster_version, value: "1.31"}
+    expected: {rejected: ambiguous}
+    why: "The user says that they don't know their version."
+
+  - id: dev-060
+    split: dev
+    tags: [typed, ambiguous]
+    messages: ["1.31? nope"]
+    candidate: {key: cluster_version, value: "1.31"}
+    expected: {rejected: ambiguous}
+    why: "The value is asked about, and denied in the next sentence."
+
+  - id: dev-061
+    split: dev
+    tags: [typed]
+    messages: ["We're on 1.31. Why does my pod restart?"]
+    candidate: {key: cluster_version, value: "1.31"}
+    expected: {accepted: {value: "1.31", message: 0, excerpt: "We're on 1.31."}}
+    why: "The question is another sentence: the statement before it stands."
+
+  - id: dev-062
+    split: dev
+    tags: [typed, ambiguous]
+    messages: ["we're on 1.31, why does my pod restart?"]
+    candidate: {key: cluster_version, value: "1.31"}
+    expected: {rejected: ambiguous}
+    why: "The accepted cost: a statement inside a question is asked about, one message."
+
+  - id: dev-063
+    split: dev
+    tags: [typed, history]
+    messages: ["we're on 1.30", "is sidecar stable in 1.31?"]
+    candidate: {key: cluster_version, value: "1.30"}
+    expected: {rejected: contradicted}
+    why: "A question about another version, in a newer message: nothing is written, and nothing is asked (D47)."
 
   # === test: other sources and phrasings than dev ==================================================
   - id: test-001

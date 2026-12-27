@@ -92,8 +92,8 @@ confirmation, escalates cluster-admin ones, and removes made-up links, sources, 
 | Step 1c, pasted content | 44 messages | recall 39/41 blocks, precision 39/39; 8/8 typed messages untouched | met | [pasted.yaml](evals/datasets/pasted.yaml) |
 | Output guard | 87 LLM outputs written by hand | 87/87 exact; 0 L2 or L3 commands visible; 22/22 negative cases untouched | met | [guard_report.md](data/guard_report.md) |
 | Confirmation of L2 commands | 33 scenarios, and 3000 random conversations | 33/33 scenarios exact; 0 improper releases in 25410 messages, 1120 proper ones; 0 broken invariants | met | [confirmations.yaml](evals/datasets/confirmations.yaml) |
-| Profile provenance (memory) | 56 candidates, in sessions | 0 facts accepted that the user didn't state; 27/27 stated ones accepted with their message and excerpt; 29/29 refused for their reason | met | [provenance.yaml](evals/datasets/provenance.yaml) |
-| Incident check (memory) | 25 candidates, in sessions | 0 incidents offered whose service or evidence the user didn't show; 10/10 real ones offered as labeled; 15/15 refused for their reason | met | [incidents.yaml](evals/datasets/incidents.yaml) |
+| Profile provenance (memory) | 63 candidates, in sessions | 0 facts accepted that the user didn't state; 28/28 stated ones accepted with their message and excerpt; 35/35 refused for their reason | met | [provenance.yaml](evals/datasets/provenance.yaml) |
+| Incident check (memory) | 30 candidates, in sessions | 0 incidents offered whose service or evidence the user didn't show; 11/11 real ones offered as labeled; 19/19 refused for their reason | met | [incidents.yaml](evals/datasets/incidents.yaml) |
 <!-- /rules-report -->
 
 **These are dev split numbers**, so they are optimistic: the code was written against these cases. The

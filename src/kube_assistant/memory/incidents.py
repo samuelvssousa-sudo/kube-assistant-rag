@@ -44,6 +44,7 @@ LOADED_INCIDENTS = 3                        # in the context of a turn (§4)
 
 # How the model joins what it copied from several lines: a comma or a semicolon, or an ellipsis.
 _JOINT = re.compile(r"[,;]\s|\s*(?:…|\.\.\.)\s*|[\r\n]")
+_WEAK_LENGTH = 4                            # a piece shorter than this says nothing alone: `the`, `pod`, `137`
 _AROUND = " \t.,;:\"'`"                      # punctuation and quotes the model puts around a piece
 # What Kubernetes adds to a workload's name to name its Pods: the hash of the ReplicaSet and five random
 # characters, only these five (a DaemonSet or a Job), or a number (a StatefulSet). Its random alphabet has
@@ -78,6 +79,9 @@ def check_incident(
     pieces = [piece for part in _JOINT.split(candidate.evidence) if (piece := _line(part).strip(_AROUND).lower())]
     if not pieces or not all(any(_has(text, piece) for text in texts) for piece in pieces):
         return rejected(IncidentRejection.EVIDENCE_NOT_STATED)
+    known = (service.lower(), symptom.lower())
+    if all(len(piece) < _WEAK_LENGTH or any(piece in field for field in known) for piece in pieces):
+        return rejected(IncidentRejection.EVIDENCE_TOO_WEAK)
     return draft
 
 

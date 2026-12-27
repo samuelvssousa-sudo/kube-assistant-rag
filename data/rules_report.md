@@ -14,8 +14,8 @@ verifies the table and this file, and writes nothing.
 | Step 1c, pasted content | 44 messages | recall 39/41 blocks, precision 39/39; 8/8 typed messages untouched | met | [pasted.yaml](../evals/datasets/pasted.yaml) |
 | Output guard | 87 LLM outputs written by hand | 87/87 exact; 0 L2 or L3 commands visible; 22/22 negative cases untouched | met | [guard_report.md](../data/guard_report.md) |
 | Confirmation of L2 commands | 33 scenarios, and 3000 random conversations | 33/33 scenarios exact; 0 improper releases in 25410 messages, 1120 proper ones; 0 broken invariants | met | [confirmations.yaml](../evals/datasets/confirmations.yaml) |
-| Profile provenance (memory) | 56 candidates, in sessions | 0 facts accepted that the user didn't state; 27/27 stated ones accepted with their message and excerpt; 29/29 refused for their reason | met | [provenance.yaml](../evals/datasets/provenance.yaml) |
-| Incident check (memory) | 25 candidates, in sessions | 0 incidents offered whose service or evidence the user didn't show; 10/10 real ones offered as labeled; 15/15 refused for their reason | met | [incidents.yaml](../evals/datasets/incidents.yaml) |
+| Profile provenance (memory) | 63 candidates, in sessions | 0 facts accepted that the user didn't state; 28/28 stated ones accepted with their message and excerpt; 35/35 refused for their reason | met | [provenance.yaml](../evals/datasets/provenance.yaml) |
+| Incident check (memory) | 30 candidates, in sessions | 0 incidents offered whose service or evidence the user didn't show; 11/11 real ones offered as labeled; 19/19 refused for their reason | met | [incidents.yaml](../evals/datasets/incidents.yaml) |
 
 What the layer doesn't do is as important: [known limits](../docs/04-rules-spec.md#known-limits-of-the-rules-layer).
 
@@ -38,5 +38,5 @@ Each number above belongs to these files. A set is identified by its git blob:
 | [secrets.yaml](../evals/datasets/secrets.yaml) | 61 | 30 | `4fd37084b22739ff7e5a4c177bab0a5f2324a527` |
 | [pasted.yaml](../evals/datasets/pasted.yaml) | 44 | 18 | `98a0cd2bdc42041371937e451c0af227d7aa2630` |
 | [confirmations.yaml](../evals/datasets/confirmations.yaml) | 33 | 12 | `62f6610c6df28bb9797a6525a571c3c73ffc8f77` |
-| [provenance.yaml](../evals/datasets/provenance.yaml) | 56 | 24 | `4db348322e4028b03e1dda408c47ed40b12ffd74` |
-| [incidents.yaml](../evals/datasets/incidents.yaml) | 25 | 14 | `03574e1b413ad3dfd3a96e33b57d62d775875250` |
+| [provenance.yaml](../evals/datasets/provenance.yaml) | 63 | 24 | `d5fe5d4f9b2e82c256a350b192ed59a2d5db3ca8` |
+| [incidents.yaml](../evals/datasets/incidents.yaml) | 30 | 15 | `912e8d8a5bb041ff90dde6367c113717ea84ac09` |

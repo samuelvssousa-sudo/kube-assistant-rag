@@ -38,6 +38,7 @@ class IncidentTag(StrEnum):
     HISTORY = "history"                     # several messages of the session
     SERVICE = "service"                     # how a service is named, and isn't
     BOUNDARY = "boundary"                   # a piece or a name inside another word
+    WEAK = "weak"                           # evidence that adds nothing
     FORM = "form"                           # blanks, quotes, length
     COMMAND = "command"
     LINK = "link"
