@@ -135,7 +135,7 @@ class DiesAt:
         self.db, self.at, self.seen = db, at, 0
 
     def execute(self, sql: str, *parameters):
-        if not sql.startswith(("BEGIN", "ROLLBACK")):
+        if not sql.startswith(("BEGIN", "ROLLBACK", "PRAGMA", "VACUUM")):
             self.seen += 1
             if self.seen == self.at:
                 raise RuntimeError("died here")

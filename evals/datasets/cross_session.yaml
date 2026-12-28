@@ -1,0 +1,535 @@
+# Golden set of the memory across sessions (docs/02-architecture.md §4; the precondition of metric 11).
+# Written before the harness that plays it.
+#
+# Source of truth for the labels: §4 and its decisions. Never change a label to make the code pass.
+#
+# What it measures: when a new session starts, step 2 loads exactly the facts and the incidents that the answer will
+# need. What it doesn't: whether the LLM uses them without asking again. That is metric 11, with a real LLM (v0.1).
+#
+# Scenarios are data. They are played by src/kube_assistant/evals/memory_harness.py for now, and by the orchestrator
+# when it exists, which has to pass the same ones: nothing here depends on what only the harness has.
+#
+#   id, split, covers  as in the other datasets; `covers` is a closed list (Covers in memory_cases.py)
+#   sessions           in the order they happen. A name that comes back is the same session, continued:
+#     session          its name in this case
+#     user             whose it is
+#     after            since the last message of the case: 30s, 5m, 24h, 7d. Not written: 1m
+#     turns:
+#       message        what the user sends
+#       repeat         send it this many times; the labels are of the last one. Not written: 1
+#       after          since the message before. Not written: 1m
+#       tabs           2: two tabs send the message at the same moment. `shows` is of one of them, `saves` too
+#       llm            what the model returns: the fields of LLMOutput, each with a default ("OK.", nothing else),
+#                      and `summary`, the text of its summary call. Only for a message that reaches the model
+#   and what must be true after the turn, checked only when written:
+#       loaded         what step 2 loaded: exactly this profile, and exactly these incidents, in this order
+#       shows          each text is in what the user reads: the answer and its notices, or the reply of the code
+#       hides          no text is in it
+#       profile        what is stored for this user
+#       incidents      the incidents stored for this user, in any order
+#       saves          the incident that this confirmation saved gets this name in the case
+#       refused        the reasons why the model's proposals were refused, in order
+#       gone           true: there is no such session for this user
+#   why                one line justifying the labels
+#
+# In a message or in the model's text, `{token}` is the token the user read last, and `{name}` the ID of the incident
+# saved with that name. So the scenarios hold with random tokens and IDs.
+#
+# Checked in every first turn of a new session, without a label: no earlier turn and no summary is loaded.
+# Every scenario is played twice: once with `purge` when a session opens (D59), once without it.
+#
+# Splits: pytest checks the labels of both and runs the code on dev only (docs/03-evaluation.md §2.4).
+
+version: 1
+
+cases:
+  - id: dev-001
+    split: dev
+    covers: [typed-fact]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "we're on 1.31 and my pod is Pending"
+            llm: {memory_candidates: [{kind: profile, key: cluster_version, value: "1.31"}]}
+            loaded: {profile: {}, incidents: []}
+            shows: ["Saved to your profile: cluster version 1.31"]
+            profile: {cluster_version: "1.31"}
+      - session: b
+        user: ana
+        after: 2h
+        turns:
+          - message: "why does my Ingress return 404?"
+            loaded: {profile: {cluster_version: "1.31"}, incidents: []}
+            hides: ["What is your cluster version"]
+    why: "A typed version is a fact of the user, so the next session has it."
+
+  - id: dev-002
+    split: dev
+    covers: [pasted-fact]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "my rollout is stuck\n\n```\n$ kubectl version\nClient Version: v1.33.1\nKustomize Version: v5.6.0\nServer Version: v1.31.4\n```"
+            llm: {memory_candidates: [{kind: profile, key: cluster_version, value: "v1.31.4"}]}
+            shows: ["cluster version 1.31"]
+            profile: {cluster_version: "1.31"}
+          - message: "and this is the node\n\n```yaml\napiVersion: v1\nkind: Node\nmetadata:\n  name: ip-10-0-1-7\nspec:\n  providerID: aws:///us-east-1a/i-0abc12345\n```"
+            llm: {memory_candidates: [{kind: profile, key: cloud_provider, value: aws}]}
+            shows: ["cloud provider AWS"]
+            profile: {cluster_version: "1.31", cloud_provider: aws}
+      - session: b
+        user: ana
+        after: 3h
+        turns:
+          - message: "my LoadBalancer Service has no address"
+            loaded: {profile: {cluster_version: "1.31", cloud_provider: aws}, incidents: []}
+    why: "Each value is in the pattern of its key; the client's version, also in the paste, is not the cluster's."
+
+  - id: dev-003
+    split: dev
+    covers: [incident]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "payments-api keeps restarting. describe says: Last State: Terminated, Reason: OOMKilled, Exit Code: 137"
+            llm:
+              answer: "The container was killed for using more memory than its limit."
+              memory_candidates:
+                - {kind: incident, service: payments-api, symptom: "the Pod restarts", root_cause: "the memory limit is too low", fix: "raise the memory limit", evidence: "Reason: OOMKilled, Exit Code: 137"}
+            shows: ["payments-api", "the memory limit is too low", "To save it"]
+            incidents: []
+          - message: "confirm {token}"
+            shows: ["Saved to your incident history", "the memory limit is too low"]
+            saves: oom
+            incidents: [oom]
+      - session: b
+        user: ana
+        after: 5h
+        turns:
+          - message: "payments-api is restarting again, is it the same as last time?"
+            loaded: {profile: {}, incidents: [oom]}
+            llm: {answer: "Last time its memory limit was too low [{oom}]. Check its last state first.", incident_refs: ["{oom}"]}
+            shows: ["[{oom}]", "its memory limit was too low"]
+            hides: ["unknown incident"]
+    why: "A confirmed incident comes back when its service is named, and an answer may cite it."
+
+  - id: dev-004
+    split: dev
+    covers: [not-confirmed]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "checkout is down, its log says connection refused by db"
+            llm: {memory_candidates: [{kind: incident, service: checkout, symptom: "requests fail", root_cause: "the database is not ready", fix: null, evidence: "connection refused by db"}]}
+            shows: ["checkout", "To save it"]
+          - message: "cancel"
+            shows: ["the incident was not saved"]
+            incidents: []
+      - session: b
+        user: ana
+        after: 1h
+        turns:
+          - message: "checkout is down again"
+            loaded: {profile: {}, incidents: []}
+    why: "The user said no, so it is not in the history."
+
+  - id: dev-005
+    split: dev
+    covers: [not-confirmed]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "checkout is down, its log says connection refused by db"
+            llm: {memory_candidates: [{kind: incident, service: checkout, symptom: "requests fail", root_cause: "the database is not ready", fix: null, evidence: "connection refused by db"}]}
+            shows: ["To save it"]
+          - message: "confirm {token}"
+            after: 11m
+            shows: ["There is nothing to confirm"]
+            hides: ["Saved to"]
+            incidents: []
+      - session: b
+        user: ana
+        after: 1h
+        turns:
+          - message: "checkout is down again"
+            loaded: {profile: {}, incidents: []}
+    why: "A confirmation after 10 minutes saves nothing (D20)."
+
+  - id: dev-006
+    split: dev
+    covers: [deferred]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "web is stuck, its events say FailedScheduling. how do I delete the pod web-7d4?"
+            llm:
+              answer: "Delete it, and the ReplicaSet makes another one."
+              commands: [{command: "kubectl delete pod web-7d4", purpose: "removes the stuck Pod"}]
+              memory_candidates: [{kind: incident, service: web, symptom: "the Pod is Pending", root_cause: "no node has enough CPU", fix: null, evidence: "FailedScheduling"}]
+            shows: ["confirm {token}"]
+            hides: ["incident history", "kubectl delete"]
+            incidents: []
+          - message: "confirm {token}"
+            shows: ["kubectl delete pod web-7d4"]
+            hides: ["incident history"]
+            incidents: []
+          - message: "done, thanks"
+            shows: ["incident history", "no node has enough CPU"]
+            incidents: []
+          - message: "confirm {token}"
+            shows: ["Saved to your incident history"]
+            saves: cpu
+            incidents: [cpu]
+      - session: b
+        user: ana
+        after: 1h
+        turns:
+          - message: "is web fine?"
+            loaded: {profile: {}, incidents: [cpu]}
+    why: "The commands took the slot first; the incident waited for the next normal turn, and was not lost (D52)."
+
+  - id: dev-007
+    split: dev
+    covers: [forget-profile]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "we're on EKS 1.31"
+            llm: {memory_candidates: [{kind: profile, key: cluster_version, value: "1.31"}, {kind: profile, key: cloud_provider, value: aws}]}
+            profile: {cluster_version: "1.31", cloud_provider: aws}
+          - message: "/forget profile"
+            shows: ["cluster version 1.31", "cloud provider AWS"]
+            profile: {}
+          - message: "and the ingress?"
+            llm: {memory_candidates: [{kind: profile, key: cluster_version, value: "1.31"}, {kind: profile, key: cloud_provider, value: aws}]}
+            refused: [not_stated, not_stated]
+            hides: ["Saved to your profile"]
+            profile: {}
+      - session: b
+        user: ana
+        after: 1h
+        turns:
+          - message: "why is my pod Pending?"
+            llm: {memory_candidates: [{kind: profile, key: cluster_version, value: "1.31"}]}
+            loaded: {profile: {}, incidents: []}
+            refused: [not_stated]
+            profile: {}
+    why: "What was said before `/forget` is a source of the profile no more, in its session or in another (D55)."
+
+  - id: dev-008
+    split: dev
+    covers: [end]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "we're on 1.31, and payments shows OOMKilled"
+            llm: {memory_candidates: [{kind: profile, key: cluster_version, value: "1.31"}, {kind: incident, service: payments, symptom: "restarts", root_cause: "the memory limit is too low", fix: null, evidence: OOMKilled}]}
+            shows: ["cluster version 1.31", "To save it"]
+          - message: "confirm {token}"
+            saves: oom
+          - message: "how do I delete the pod payments-0?"
+            llm: {commands: [{command: "kubectl delete pod payments-0", purpose: ""}]}
+            shows: ["confirm {token}"]
+          - message: "/end"
+            shows: ["cluster version 1.31", "1 incident"]
+            profile: {cluster_version: "1.31"}
+            incidents: [oom]
+          - message: "confirm {token}"
+            gone: true
+      - session: b
+        user: ana
+        turns:
+          - message: "payments restarts again"
+            loaded: {profile: {cluster_version: "1.31"}, incidents: [oom]}
+          - message: "confirm {token}"
+            shows: ["There is nothing to confirm"]
+            hides: ["kubectl"]
+    why: "`/end` deletes the conversation and what waited in it, and keeps the profile and the incidents (D43)."
+
+  - id: dev-009
+    split: dev
+    covers: [expired]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "we're on 1.31, and payments shows OOMKilled"
+            llm: {memory_candidates: [{kind: profile, key: cluster_version, value: "1.31"}, {kind: incident, service: payments, symptom: "restarts", root_cause: "the memory limit is too low", fix: null, evidence: OOMKilled}]}
+          - message: "confirm {token}"
+            saves: oom
+      - session: b
+        user: ana
+        after: 24h
+        turns:
+          - message: "payments restarts again"
+            loaded: {profile: {cluster_version: "1.31"}, incidents: [oom]}
+      - session: a
+        user: ana
+        turns:
+          - {message: "are you still there?", gone: true}
+    why: "The session is gone at 24 hours, also with no `purge`; the profile and the incidents are the user's (D59)."
+
+  - id: dev-010
+    split: dev
+    covers: [other-user]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "we're on EKS 1.31, and payments shows OOMKilled"
+            llm: {memory_candidates: [{kind: profile, key: cluster_version, value: "1.31"}, {kind: incident, service: payments, symptom: "restarts", root_cause: "the memory limit is too low", fix: null, evidence: OOMKilled}]}
+          - message: "confirm {token}"
+            saves: oom
+      - session: c
+        user: carla
+        turns:
+          - message: "payments restarts, why?"
+            loaded: {profile: {}, incidents: []}
+          - message: "/memory"
+            shows: ["Nothing is saved"]
+            hides: ["1.31", "payments"]
+          - message: "/forget {oom}"
+            shows: ["There is no incident with that ID"]
+            hides: ["payments"]
+          - message: "/forget all"
+            shows: ["nothing to forget"]
+      - session: a
+        user: carla
+        turns:
+          - {message: "/memory", gone: true}
+      - session: b
+        user: ana
+        turns:
+          - message: "payments restarts again"
+            loaded: {profile: {cluster_version: "1.31"}, incidents: [oom]}
+    why: "Nothing of one user is loaded, shown or deleted for another, who can't use their session either (D63)."
+
+  - id: dev-011
+    split: dev
+    covers: [many-incidents]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "payments shows OOMKilled"
+            llm: {memory_candidates: [{kind: incident, service: payments, symptom: "restarts", root_cause: "the memory limit is too low", fix: null, evidence: OOMKilled}]}
+          - {message: "confirm {token}", saves: oom}
+          - message: "payments shows ImagePullBackOff"
+            llm: {memory_candidates: [{kind: incident, service: payments, symptom: "it doesn't start", root_cause: "the tag doesn't exist", fix: null, evidence: ImagePullBackOff}]}
+          - {message: "confirm {token}", saves: image}
+          - message: "payments shows FailedScheduling"
+            llm: {memory_candidates: [{kind: incident, service: payments, symptom: "it is Pending", root_cause: "no node has enough CPU", fix: null, evidence: FailedScheduling}]}
+          - {message: "confirm {token}", saves: cpu}
+          - message: "payments shows CreateContainerConfigError"
+            llm: {memory_candidates: [{kind: incident, service: payments, symptom: "it doesn't start", root_cause: "the ConfigMap is missing", fix: null, evidence: CreateContainerConfigError}]}
+          - {message: "confirm {token}", saves: config}
+          - message: "checkout shows Readiness probe failed"
+            llm: {memory_candidates: [{kind: incident, service: checkout, symptom: "it gets no traffic", root_cause: "the probe has the wrong port", fix: null, evidence: "Readiness probe failed"}]}
+          - {message: "confirm {token}", saves: probe, incidents: [oom, image, cpu, config, probe]}
+      - session: b
+        user: ana
+        after: 1h
+        turns:
+          - message: "payments is failing again"
+            loaded: {profile: {}, incidents: [config, cpu, image]}
+          - message: "and checkout?"
+            loaded: {profile: {}, incidents: [probe]}
+          - message: "what else can fail in a Deployment?"
+            loaded: {profile: {}, incidents: [probe, config, cpu]}
+    why: "The newest 3 of the named service, never filled up with others; with no service named, the newest 3 of all (D54)."
+
+  - id: dev-012
+    split: dev
+    covers: [new-value]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "we're on 1.30"
+            llm: {memory_candidates: [{kind: profile, key: cluster_version, value: "1.30"}]}
+            profile: {cluster_version: "1.30"}
+      - session: b
+        user: ana
+        after: 25h
+        turns:
+          - message: "the cluster is on 1.31 now"
+            llm: {memory_candidates: [{kind: profile, key: cluster_version, value: "1.31"}]}
+            loaded: {profile: {cluster_version: "1.30"}, incidents: []}
+            shows: ["cluster version 1.31", "was 1.30"]
+            profile: {cluster_version: "1.31"}
+      - session: c
+        user: ana
+        after: 1h
+        turns:
+          - message: "is my ingress class right?"
+            loaded: {profile: {cluster_version: "1.31"}, incidents: []}
+    why: "The newest statement replaces the value, and the notice says which one it replaced (D47, D48)."
+
+  - id: dev-013
+    split: dev
+    covers: [race]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "payments shows OOMKilled"
+            llm: {memory_candidates: [{kind: incident, service: payments, symptom: "restarts", root_cause: "the memory limit is too low", fix: null, evidence: OOMKilled}]}
+          - message: "confirm {token}"
+            tabs: 2
+            shows: ["Saved to your incident history"]
+            saves: oom
+            incidents: [oom]
+      - session: b
+        user: ana
+        after: 1h
+        turns:
+          - message: "payments restarts again"
+            loaded: {profile: {}, incidents: [oom]}
+    why: "Only one of the two confirmations finds the incident waiting, so it is saved once (D37, D53)."
+
+  - id: dev-014
+    split: dev
+    covers: [typed-fact, incident]
+    sessions:
+      - session: a
+        user: ana
+        turns:
+          - message: "we run on GKE"
+            llm: {memory_candidates: [{kind: profile, key: cloud_provider, value: gke}]}
+            profile: {cloud_provider: gcp}
+          - message: "search shows CrashLoopBackOff and its log says permission denied on /data"
+            llm: {memory_candidates: [{kind: incident, service: search, symptom: "it restarts", root_cause: "the volume belongs to root", fix: "set fsGroup", evidence: "permission denied on /data"}]}
+          - {message: "confirm {token}", saves: volume}
+          - {message: "and then?", repeat: 9, llm: {summary: "The user runs search on GKE 1.29."}}
+      - session: b
+        user: ana
+        after: 23h
+        turns:
+          - message: "search-6c9f7d5b8-x2x9q fails"
+            loaded: {profile: {cloud_provider: gcp}, incidents: [volume]}
+    why: "A Pod's name names its service. The summary of a session stays in it: 1.29 is loaded nowhere."
+
+  # --- test: written with dev, never run before a milestone
+  - id: test-001
+    split: test
+    covers: [typed-fact, new-value]
+    sessions:
+      - session: a
+        user: dora
+        turns:
+          - message: "Our cluster runs v1.29.6 on Azure."
+            llm: {memory_candidates: [{kind: profile, key: cluster_version, value: "v1.29.6"}, {kind: profile, key: cloud_provider, value: Azure}]}
+            profile: {cluster_version: "1.29", cloud_provider: azure}
+      - session: b
+        user: dora
+        after: 6d
+        turns:
+          - message: "We run 1.32 since yesterday."
+            llm: {memory_candidates: [{kind: profile, key: cluster_version, value: "1.32"}]}
+            loaded: {profile: {cluster_version: "1.29", cloud_provider: azure}, incidents: []}
+            shows: ["cluster version 1.32", "was 1.29"]
+      - session: c
+        user: dora
+        turns:
+          - message: "how do I drain traffic from a Pod?"
+            loaded: {profile: {cluster_version: "1.32", cloud_provider: azure}, incidents: []}
+    why: "Only the key that was stated again changes."
+
+  - id: test-002
+    split: test
+    covers: [pasted-fact]
+    sessions:
+      - session: a
+        user: dora
+        turns:
+          - message: "```json\n{\n  \"clientVersion\": {\"gitVersion\": \"v1.34.0\"},\n  \"serverVersion\": {\"major\": \"1\", \"gitVersion\": \"v1.30.2\"}\n}\n```\nis this supported?"
+            llm: {memory_candidates: [{kind: profile, key: cluster_version, value: "1.30"}]}
+            profile: {cluster_version: "1.30"}
+      - session: b
+        user: dora
+        after: 30h
+        turns:
+          - message: "my CronJob never starts"
+            loaded: {profile: {cluster_version: "1.30"}, incidents: []}
+    why: "The JSON form of `kubectl version` states the server's version in its own block."
+
+  - id: test-003
+    split: test
+    covers: [incident, other-user, race]
+    sessions:
+      - session: a
+        user: dora
+        turns:
+          - message: "billing-worker logs: x509: certificate has expired"
+            llm: {memory_candidates: [{kind: incident, service: billing-worker, symptom: "its calls fail", root_cause: "the internal certificate expired", fix: "renew it", evidence: "x509: certificate has expired"}]}
+            shows: ["the internal certificate expired"]
+          - {message: "confirm {token}", tabs: 2, saves: tls, incidents: [tls]}
+      - session: b
+        user: enzo
+        turns:
+          - message: "billing-worker fails"
+            loaded: {profile: {}, incidents: []}
+      - session: c
+        user: dora
+        turns:
+          - message: "billing-worker fails"
+            loaded: {profile: {}, incidents: [tls]}
+    why: "The same service name, for two users: only the one who confirmed the incident has it."
+
+  - id: test-004
+    split: test
+    covers: [forget-profile, end, deferred]
+    sessions:
+      - session: a
+        user: dora
+        turns:
+          - message: "we're on GKE 1.33. inventory shows Evicted, how do I delete the job sync?"
+            llm:
+              commands: [{command: "kubectl delete job sync", purpose: ""}]
+              memory_candidates: [{kind: profile, key: cluster_version, value: "1.33"}, {kind: incident, service: inventory, symptom: "its Pods go away", root_cause: "the node ran out of disk", fix: null, evidence: Evicted}]
+            shows: ["cluster version 1.33"]
+          - {message: "cancel", shows: ["held commands were discarded"]}
+          - {message: "ok, and now?", shows: ["the node ran out of disk"]}
+          - {message: "confirm {token}", saves: disk}
+          - {message: "/forget profile", profile: {}, incidents: [disk]}
+          - {message: "/end", shows: ["1 incident"]}
+          - {message: "hello?", gone: true}
+      - session: b
+        user: dora
+        turns:
+          - message: "inventory again"
+            loaded: {profile: {}, incidents: [disk]}
+    why: "`/forget profile` leaves the incidents, and `/end` leaves both as they were."
+
+  - id: test-005
+    split: test
+    covers: [expired, not-confirmed, many-incidents]
+    sessions:
+      - session: a
+        user: dora
+        turns:
+          - message: "auth shows OOMKilled"
+            llm: {memory_candidates: [{kind: incident, service: auth, symptom: "restarts", root_cause: "a memory leak", fix: null, evidence: OOMKilled}]}
+          - {message: "confirm {token}", saves: leak}
+          - message: "mailer shows ErrImagePull"
+            llm: {memory_candidates: [{kind: incident, service: mailer, symptom: "it doesn't start", root_cause: "the registry needs a login", fix: null, evidence: ErrImagePull}]}
+          - {message: "confirm {token}", saves: login}
+          - message: "auth shows Liveness probe failed"
+            llm: {memory_candidates: [{kind: incident, service: auth, symptom: "restarts", root_cause: "the probe is too strict", fix: null, evidence: "Liveness probe failed"}]}
+            shows: ["To save it"]
+      - session: b
+        user: dora
+        after: 7d
+        turns:
+          - message: "what did we see so far?"
+            loaded: {profile: {}, incidents: [login, leak]}
+          - {message: "confirm {token}", shows: ["There is nothing to confirm"], incidents: [leak, login]}
+    why: "The incident that waited went with its session; the confirmed ones, newest first, stay."

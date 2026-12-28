@@ -1,8 +1,7 @@
-"""Conversations on a real store, with a fake LLM: the labeled scenarios (``evals/datasets/sessions.yaml``),
-and any other that a test makes.
+"""The scenarios of one session (``evals/datasets/sessions.yaml``), and any other conversation that a test makes.
 
-``Player.say`` is one turn as the orchestrator will run it, from step 1 to the write of step 9, using only
-the public API of `rules/` and `memory/`.
+``Player.say`` is one turn of ``memory_harness.play_turn``, with a short way to say what the LLM proposes, and with
+always the same tokens.
 """
 
 from __future__ import annotations
@@ -10,37 +9,19 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import count
 
+from kube_assistant.evals.memory_harness import Ids, ScriptedLLM, play_turn
 from kube_assistant.evals.session_cases import Diagnosis, SessionCase, SessionStep
 from kube_assistant.evals.sessions import START
-from kube_assistant.memory import (
-    Commit,
-    MemorySettings,
-    MemoryStore,
-    Summarize,
-    check,
-    check_incident,
-    incident_updates,
-    load_turn,
-    memory_writes,
-    profile_updates,
-    summary_update,
-)
-from kube_assistant.rules import RuleSet, SecretPatterns, preprocess
-from kube_assistant.schemas.guard import (
-    CONFIRMATION_TURNS,
-    GuardedAnswer,
-    HeldCommand,
-    Notice,
-    NoticeKind,
-    PendingAction,
-)
-from kube_assistant.schemas.llm_output import IncidentCandidate, ProfileCandidate
-from kube_assistant.schemas.memory import CommandWrite, Summary, Turn, TurnContext, TurnWrite
+from kube_assistant.memory import Commit, MemorySettings, MemoryStore, Summarize
+from kube_assistant.rules import RuleSet, SecretPatterns
+from kube_assistant.schemas.llm_output import IncidentCandidate, LLMOutput, ProfileCandidate, ProposedCommand
+from kube_assistant.schemas.memory import Summary, Turn, TurnContext
 from kube_assistant.schemas.memory_trace import MemoryWrites
-from kube_assistant.schemas.profile import UserMessage
 
 HELD_TOKEN, INCIDENT_TOKEN = "7f3a", "1c1d"
+_HELD = ProposedCommand(command="kubectl delete pod web-7d4", purpose="")
 
 
 def listed(previous: Summary | None, turns: Sequence[Turn]) -> str:
@@ -57,7 +38,7 @@ class Said:
     """One turn. ``commit`` None: there was no such session."""
 
     commit: Commit | None = None
-    reply: str | None = None                # made by the code; None: the LLM answered, or nothing was written
+    reply: str | None = None                # made by the code; None: the LLM answered
     context: TurnContext | None = None      # of a turn that reached the LLM
     writes: MemoryWrites | None = None
 
@@ -65,64 +46,26 @@ class Said:
 class Player:
     def __init__(self, store: MemoryStore, settings: MemorySettings, rules: RuleSet, patterns: SecretPatterns) -> None:
         self.store, self.settings, self.rules, self.patterns = store, settings, rules, patterns
-        self._count = 0
+        self._messages, self._actions = count(1), count(1)
 
     def say(
         self, session: str, user: str, text: str, now: datetime, *, remembers: dict[str, str] | None = None,
         diagnoses: Diagnosis | None = None, holds: bool = False, summarize: Summarize = listed,
     ) -> Said:
-        state = self.store.session(session, user, now)
-        if state is None:
+        candidates = [ProfileCandidate(kind="profile", key=key, value=value) for key, value in (remembers or {}).items()]
+        if diagnoses is not None:
+            candidates.append(IncidentCandidate(
+                kind="incident", service=diagnoses.service, symptom="it restarts",
+                root_cause="the memory limit is too low", fix=None, evidence=diagnoses.evidence))
+        output = LLMOutput(answer="OK.", citations=(), cited_urls=(), commands=(_HELD,) if holds else (), coverage="full",
+                           memory_candidates=candidates, incident_refs=())
+        ids = Ids(message=lambda: f"m{next(self._messages)}", action=lambda: f"act-{next(self._actions)}",
+                  token=lambda: HELD_TOKEN if holds else INCIDENT_TOKEN, incident=lambda: f"inc_{INCIDENT_TOKEN * 2}")
+        played = play_turn(self.store, session, user, text, now, llm=ScriptedLLM(output, summarize), ids=ids,
+                           settings=self.settings, rules=self.rules, patterns=self.patterns)
+        if played.preprocess is None:
             return Said()
-        self._count += 1
-        message = preprocess(text, state.slot, now, self.patterns)
-        ids = {"session_id": session, "user_id": user, "read_version": state.slot_version, "message": message, "now": now,
-               "user_message_id": f"m{self._count}-user", "assistant_message_id": f"m{self._count}-assistant"}
-        if message.to_run is not None:
-            write = CommandWrite(**ids)
-            run = self.store.run_command(write)
-            return Said(run.commit, run.reply, writes=memory_writes(write, run.commit))
-        if message.reply is not None:
-            write = TurnWrite(**ids, answer=None, slot=message.confirmation.slot, deferred=state.deferred)
-            door = {"released": self.store.release, "cancelled": self.store.cancel}
-            commit = door.get(message.confirmation.outcome, self.store.commit_turn)(write)
-            return Said(commit, message.reply, writes=memory_writes(write, commit))
-
-        context = load_turn(self.store, session, user, message, now, self.settings, read_version=state.slot_version)
-        if context is None:
-            return Said(Commit.SESSION_GONE)
-        held = _held(now) if holds else None
-        current = UserMessage.of(ids["user_message_id"], message)
-        facts = [check(ProfileCandidate(kind="profile", key=key, value=value),
-                       (*self.store.profile_sources(session), current), self.settings.profile)
-                 for key, value in (remembers or {}).items()]
-        incidents = [] if diagnoses is None else [check_incident(
-            IncidentCandidate(kind="incident", service=diagnoses.service, symptom="it restarts",
-                              root_cause="the memory limit is too low", fix=None, evidence=diagnoses.evidence),
-            (*self.store.user_messages(session), current), self.rules, now)]
-        profile = profile_updates(facts, context.profile, current.message_id)
-        incident = incident_updates(
-            incidents, waiting=message.confirmation.slot, held=held, deferred=context.session.deferred,
-            saved=self.store.incidents(user), session_id=session, new_token=lambda: INCIDENT_TOKEN,
-            new_action_id=lambda: f"act-{self._count}", new_incident_id=lambda: f"inc_{INCIDENT_TOKEN * 2}", now=now,
-        )
-        summary = summary_update(context.summary, context.falling_out, summarize, self.settings.session, self.patterns)
-        write = TurnWrite(**ids, answer=incident.shown_in(profile.shown_in(_answer(held))), slot=incident.slot,
-                          deferred=incident.deferred, summary=summary.summary, profile=profile.writes)
-        commit = self.store.commit_turn(write)
-        return Said(commit, None, context, memory_writes(write, commit, facts=facts, incidents=incidents, summary=summary))
-
-
-def _held(now: datetime) -> PendingAction:
-    command = HeldCommand(command="kubectl delete pod web-7d4", purpose="", impact="delete pod `web-7d4`")
-    return PendingAction(action_id=f"act-{now.timestamp()}", type="l2_command", commands=(command,), token=HELD_TOKEN,
-                         created_at=now, turns_left=CONFIRMATION_TURNS)
-
-
-def _answer(held: PendingAction | None) -> GuardedAnswer:
-    notices = () if held is None else (Notice(kind=NoticeKind.CONFIRMATION, text=f"confirm {held.token}"),)
-    return GuardedAnswer(answer="OK.", citations=(), commands=(), notices=notices, pending_action=held,
-                         coverage="full", incident_refs=())
+        return Said(played.commit, played.shown if played.context is None else None, played.context, played.writes)
 
 
 def problems(case: SessionCase, player: Player) -> list[str]:

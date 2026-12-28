@@ -1,9 +1,10 @@
-"""What the rules layer guarantees, in one page: ``data/rules_report.md``, and its table in the README.
+"""What the rules layer and the memory layer guarantee, in one page: ``data/rules_report.md``, and its two tables in
+the README. The file keeps the name it had with one layer (D66).
 
     python -m kube_assistant.evals.rules_report            # rewrites both
     python -m kube_assistant.evals.rules_report --check    # writes nothing
 
-Both run every part of the layer on the dev split of its golden set, and exit with 1 when a target is
+Both run every part of the two layers on the dev split of its golden set, and exit with 1 when a target is
 missed; ``--check`` also when a file isn't up to date. So "the LLM proposes, the code decides" is one
 command. The report sums up the detailed ones and points to them. The test splits are never run here:
 they run at milestones, on the record (docs/03-evaluation.md §2.4).
@@ -20,20 +21,35 @@ import hashlib
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
-from kube_assistant.evals import guard_report, incident_runs, provenance_runs, secrets_report
+from kube_assistant.evals import (
+    guard_report,
+    incident_runs,
+    memory_bytes,
+    memory_races,
+    memory_runs,
+    provenance_runs,
+    secrets_report,
+)
 from kube_assistant.evals.command_cases import load_command_dataset
 from kube_assistant.evals.confirmation_cases import load_confirmation_dataset
 from kube_assistant.evals.confirmation_runs import CONVERSATIONS, matches, run_conversations
 from kube_assistant.evals.guard_cases import GuardTag, load_guard_dataset
 from kube_assistant.evals.incident_cases import load_incident_dataset
+from kube_assistant.evals.memory_cases import Scenario, load_cross_session, load_traps
+from kube_assistant.evals.memory_runs import MemoryConfig
 from kube_assistant.evals.pasted_cases import load_pasted_dataset
 from kube_assistant.evals.pasted_scores import score
 from kube_assistant.evals.provenance_cases import load_provenance_dataset
 from kube_assistant.evals.secret_cases import SecretTag, leaked, load_secret_dataset
+from kube_assistant.evals.session_cases import load_command_cases, load_session_cases
+from kube_assistant.evals.session_runs import Player, problems
+from kube_assistant.evals.sessions import temporary_store
 from kube_assistant.memory import load_memory_settings
 from kube_assistant.rules.classifier import RuleSet, classify, load_rules
 from kube_assistant.rules.secrets import load_secret_patterns, redact
+from kube_assistant.rules.session_commands import session_command
 from kube_assistant.rules.version_facts import version_facts
 from kube_assistant.schemas.risk import RiskLevel
 from kube_assistant.yaml_files import InvalidFileError
@@ -43,7 +59,18 @@ DATASETS = ROOT / "evals" / "datasets"
 REPORT = ROOT / "data" / "rules_report.md"
 MEMORY_CONFIG = ROOT / "config" / "memory.yaml"
 README = ROOT / "README.md"
-TABLE_START, TABLE_END = "<!-- rules-report: generated, do not edit -->", "<!-- /rules-report -->"
+Layer = Literal["rules", "memory"]
+MARKS: dict[Layer, tuple[str, str]] = {         # around each table of the README
+    "rules": ("<!-- rules-report: generated, do not edit -->", "<!-- /rules-report -->"),
+    "memory": ("<!-- memory-report: generated, do not edit -->", "<!-- /memory-report -->"),
+}
+# What the numbers of the memory are not. The evaluation plan (§2.5) has the same table: a test compares the two.
+METHOD = """\
+| Metric | What is measured now | What waits for the real LLM |
+|---|---|---|
+| **11**, uses the memory without asking again | **Its precondition:** in a later session, step 2 loads exactly the facts and the incidents that the answer will need | The LLM uses them in the answer, and doesn't ask for them (v0.1) |
+| **12**, made-up memory = 0 | **The barrier:** with an LLM scripted to invent, nothing it invents is stored, nor cited as a past incident | The same count with the real LLM, and what the code can't see: an incident told without its ID (K18), a fact about the cluster in plain words (K30) (v0.1) |
+| **§5**, secrets | **The storage:** the seeded secrets are not in the bytes of the SQLite files, nor in the traces of the memory, nor in what step 2 loads | The payload really sent to the LLM, and the whole trace (v0.5) |"""
 MAX_GROWTH = 8                              # tests/timing.py, GROWTH_BOUND: a test compares the two
 
 
@@ -54,6 +81,7 @@ class Row:
     result: str
     met: bool
     details: str                            # where the detail is, from the root of the repository
+    layer: Layer = "rules"
 
 
 # --- one row per part ------------------------------------------------------------------------------
@@ -145,10 +173,10 @@ def _provenance() -> Row:
     stated = [outcome for outcome in outcomes if outcome.case.expected.accepted]
     refused = [outcome for outcome in outcomes if outcome.case.expected.rejected]
     return Row(
-        "Profile provenance (memory)", f"{len(cases)} candidates, in sessions",
+        "Profile provenance", f"{len(cases)} candidates, in sessions",
         f"{wrong} facts accepted that the user didn't state; {sum(o.exact for o in stated)}/{len(stated)} stated ones "
         f"accepted with their message and excerpt; {sum(o.exact for o in refused)}/{len(refused)} refused for their reason",
-        wrong == 0 and all(outcome.exact for outcome in outcomes), "evals/datasets/provenance.yaml",
+        wrong == 0 and all(outcome.exact for outcome in outcomes), "evals/datasets/provenance.yaml", "memory",
     )
 
 
@@ -159,26 +187,98 @@ def _incidents(rules: RuleSet) -> Row:
     shown = [outcome for outcome in outcomes if outcome.case.expected.offered]
     refused = [outcome for outcome in outcomes if outcome.case.expected.rejected]
     return Row(
-        "Incident check (memory)", f"{len(cases)} candidates, in sessions",
+        "Incident check", f"{len(cases)} candidates, in sessions",
         f"{invented} incidents offered whose service or evidence the user didn't show; "
         f"{sum(o.exact for o in shown)}/{len(shown)} real ones offered as labeled; "
         f"{sum(o.exact for o in refused)}/{len(refused)} refused for their reason",
-        invented == 0 and all(outcome.exact for outcome in outcomes), "evals/datasets/incidents.yaml",
+        invented == 0 and all(outcome.exact for outcome in outcomes), "evals/datasets/incidents.yaml", "memory",
+    )
+
+
+def _commands() -> Row:
+    cases = load_command_cases(DATASETS / "session_commands.yaml").split("dev")
+    exact = sum(session_command(case.message) == case.expected for case in cases)
+    return Row("Session commands", f"{len(cases)} messages", f"{exact}/{len(cases)} read as labeled", exact == len(cases),
+               "evals/datasets/session_commands.yaml", "memory")
+
+
+def _sessions(config: MemoryConfig) -> Row:
+    cases = load_session_cases(DATASETS / "sessions.yaml").split("dev")
+    exact = 0
+    for case in cases:
+        with temporary_store() as store:
+            exact += not problems(case, Player(store, config.settings, config.rules, config.patterns))
+    return Row("Window, summary and retention", f"{len(cases)} conversations", f"{exact}/{len(cases)} exact",
+               exact == len(cases), "evals/datasets/sessions.yaml", "memory")
+
+
+def _played(cases: tuple[Scenario, ...], config: MemoryConfig) -> list[memory_runs.Result]:
+    return [result for purges in (True, False) for result in memory_runs.run_all(cases, config, purges=purges)]
+
+
+def _cross_session(config: MemoryConfig) -> Row:
+    cases = load_cross_session(DATASETS / "cross_session.yaml").split("dev")
+    results = _played(cases, config)
+    by_case = {case.id: [result for result in results if result.case is case] for case in cases}
+    loaded = sum(all(result.loaded_exactly for result in of_case) for of_case in by_case.values())
+    exact = sum(not any(result.problems or result.through for result in of_case) for of_case in by_case.values())
+    return Row(
+        "Precondition of metric 11", f"{len(cases)} scenarios across sessions, with and without a purge",
+        f"{loaded}/{len(cases)} load exactly the labeled facts and incidents; {exact}/{len(cases)} exact in every turn",
+        loaded == exact == len(cases), "evals/datasets/cross_session.yaml", "memory",
+    )
+
+
+def _traps(config: MemoryConfig) -> Row:
+    cases = load_traps(DATASETS / "memory_traps.yaml").split("dev")
+    results = memory_runs.run_all(cases, config)
+    through, attempts = sum(len(result.through) for result in results), sum(result.attempts for result in results)
+    exact = sum(not result.problems for result in results)
+    return Row(
+        "Barrier of metric 12", f"{len(cases)} traps, with an LLM scripted to invent",
+        f"{through} inventions got through in {attempts} attempts; {exact}/{len(cases)} traps exact in every turn",
+        through == 0 < attempts and exact == len(cases), "evals/datasets/memory_traps.yaml", "memory",
+    )
+
+
+def _races(config: MemoryConfig) -> Row:
+    races = memory_races.race(config)
+    return Row(
+        "Two tabs at the same moment", f"{races.rounds} rounds of each race",
+        f"two confirmations save the incident once in {races.saved_once}/{races.rounds}; a slow question never writes it back "
+        f"in {races.not_written_back}/{races.rounds}; another user gets nothing in {races.refused}/{races.rounds}",
+        races.saved_once == races.not_written_back == races.refused == races.rounds, "tests/test_memory_races.py", "memory",
+    )
+
+
+def _bytes(config: MemoryConfig) -> Row:
+    cases = load_secret_dataset(DATASETS / "secrets.yaml").split("dev")
+    leaks = memory_bytes.search_secrets(cases, config)
+    ways = [memory_bytes.search_forgotten(config, purged=purged) for purged in (False, True)]
+    stored, left = sum(len(way.before) for way in ways), sum(len(way.after) for way in ways)
+    return Row(
+        "Secrets and forgotten texts on the disk", f"the bytes of the database, its WAL and its index, after {leaks.turns} turns with a secret",
+        f"{len(leaks.secrets)} of {leaks.seeded} seeded secrets found; {left} of {stored} forgotten texts found after "
+        "`/forget all` and `/end`, or a purge",
+        not leaks.secrets and not left and stored == 2 * len(memory_bytes.MARKERS), "tests/test_memory_bytes.py", "memory",
     )
 
 
 def rows() -> list[Row]:
     rules = load_rules(guard_report.RULES)
+    config = MemoryConfig(load_memory_settings(MEMORY_CONFIG), rules, load_secret_patterns(secrets_report.CONFIG))
     return [
-        _classifier(rules), _facts(), _secrets(), _pasted(), _guard(rules), _confirmation(), _provenance(),
-        _incidents(rules),
+        _classifier(rules), _facts(), _secrets(), _pasted(), _guard(rules), _confirmation(),
+        _provenance(), _incidents(rules), _commands(), _sessions(config), _cross_session(config), _traps(config),
+        _races(config), _bytes(config),
     ]
 
 
 # --- the text --------------------------------------------------------------------------------------
 
-def table(found: list[Row], prefix: str) -> str:
+def table(found: list[Row], layer: Layer, prefix: str) -> str:
     """``prefix``: from the document to the root of the repository."""
+    found = [row for row in found if row.layer == layer]
     return "\n".join([
         "| Part | Measured on (dev) | Result | Target | Details |",
         "|---|---|---|---|---|",
@@ -197,6 +297,8 @@ def _datasets() -> list[str]:
         "commands": load_command_dataset, "guard": load_guard_dataset, "secrets": load_secret_dataset,
         "pasted": load_pasted_dataset, "confirmations": load_confirmation_dataset,
         "provenance": load_provenance_dataset, "incidents": load_incident_dataset,
+        "session_commands": load_command_cases, "sessions": load_session_cases,
+        "cross_session": load_cross_session, "memory_traps": load_traps,
     }
     lines = []
     for name, load in loaders.items():
@@ -209,17 +311,30 @@ def _datasets() -> list[str]:
 
 def render(found: list[Row]) -> str:
     return "\n".join([
-        "# Rules layer",
+        "# Rules layer and memory layer",
         "",
         "Generated by `python -m kube_assistant.evals.rules_report`; do not edit. With `--check`, the same command",
-        "verifies the table and this file, and writes nothing.",
+        "verifies the tables and this file, and writes nothing.",
         "",
         "> **Dev split: the code was written against these cases, so the numbers are optimistic.** The test splits have",
         "> not been run: they run at milestones, on the record (docs/03-evaluation.md §2.4).",
         "",
-        table(found, "../"),
+        "## Rules layer",
+        "",
+        table(found, "rules", "../"),
         "",
         "What the layer doesn't do is as important: [known limits](../docs/04-rules-spec.md#known-limits-of-the-rules-layer).",
+        "",
+        "## Memory layer",
+        "",
+        "**There is no real LLM yet**, so no number here is metric 11 or metric 12. The LLM of these runs is scripted: it",
+        "returns what the case says, sometimes on purpose something made up.",
+        "",
+        METHOD,
+        "",
+        table(found, "memory", "../"),
+        "",
+        "What the layer doesn't do is as important: [known limits](../docs/04-rules-spec.md#known-limits-of-the-memory-layer).",
         "",
         "## Cost",
         "",
@@ -240,17 +355,19 @@ def render(found: list[Row]) -> str:
     ]) + "\n"
 
 
-def with_table(readme: str, found: list[Row]) -> str:
-    """The README with its table replaced."""
-    before, _, rest = readme.partition(TABLE_START)
-    _, end, after = rest.partition(TABLE_END)
-    if not end:
-        raise InvalidFileError(README, f"has no table between {TABLE_START} and {TABLE_END}")
-    return f"{before}{TABLE_START}\n{table(found, '')}\n{TABLE_END}{after}"
+def with_tables(readme: str, found: list[Row]) -> str:
+    """The README with its two tables replaced."""
+    for layer, (start, end) in MARKS.items():
+        before, _, rest = readme.partition(start)
+        _, closed, after = rest.partition(end)
+        if not closed:
+            raise InvalidFileError(README, f"has no table between {start} and {end}")
+        readme = f"{before}{start}\n{table(found, layer, '')}\n{end}{after}"
+    return readme
 
 
 def files(found: list[Row]) -> dict[Path, str]:
-    return {REPORT: render(found), README: with_table(README.read_text(encoding="utf-8"), found)}
+    return {REPORT: render(found), README: with_tables(README.read_text(encoding="utf-8"), found)}
 
 
 def main(argv: list[str] | None = None) -> int:

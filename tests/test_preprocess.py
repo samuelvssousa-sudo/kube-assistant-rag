@@ -123,11 +123,11 @@ def test_the_example_of_the_architecture_is_a_valid_trace() -> None:
 
 def test_the_api_is_exactly_what_the_package_exports() -> None:
     assert sorted(rules.__all__) == rules.__all__ == [
-        "GuardFailure", "GuardResult", "PreprocessTrace", "Preprocessed", "RuleSet", "SecretPatterns",
+        "GuardFailure", "GuardResult", "NOTHING_TO_CONFIRM", "PreprocessTrace", "Preprocessed", "RuleSet", "SecretPatterns",
         "command_reply", "describe", "find_pasted", "guard", "incident_confirmation", "incident_problem", "load_rules", "load_secret_patterns", "minor_version", "offer",
         "preprocess", "profile_ask", "profile_saved", "redact", "version_facts",
     ]
-    assert all(callable(getattr(rules, name)) for name in rules.__all__)
+    assert all(callable(getattr(rules, name)) for name in rules.__all__ if not name.isupper())
 
 
 def test_the_other_runtime_modules_import_only_the_public_api() -> None:

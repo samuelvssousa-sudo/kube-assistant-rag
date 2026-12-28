@@ -94,8 +94,14 @@ def test_an_impossible_step_1_is_refused(change: dict) -> None:
 @pytest.mark.parametrize("unit", ["/", "a", "/a", " ", "/forget ", "inc_", "\n", "İ"])
 @pytest.mark.parametrize("start", ["/", "/forget ", "/forget inc_"])
 def test_the_reading_is_linear(start: str, unit: str) -> None:
-    small = unit * 60_000
-    assert growth(session_command, start + small, start + small * 4) < GROWTH_BOUND
+    """Both texts fit the CPU's cache, because a copy that doesn't costs more than its length; and one reading takes
+    microseconds, too few to measure, so each measure has 50."""
+    def read(text: object) -> None:
+        for _ in range(50):
+            session_command(text)
+
+    small = unit * 4_000
+    assert growth(read, start + small, start + small * 4, runs=9) < GROWTH_BOUND
 
 
 # --- the replies ------------------------------------------------------------------------------------------------

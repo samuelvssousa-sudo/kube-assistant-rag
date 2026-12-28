@@ -6,11 +6,8 @@ It only suggests commands; it never runs them or connects to a cluster.
 
 > **Status: in development.** The command risk classifier, the documentation ingestion, the
 > retrieval and the rules layer (version facts, secret redaction, pasted content, output guard,
-> confirmation of L2 commands) work, and so does the storage of memory (a turn written whole, a pending
-> action released once even from two tabs, retention), its profile (a cluster version or a cloud
-> provider is saved only when the user stated it), its incidents (saved only when the user confirms
-> them, with evidence they showed), and its sessions (the last turns, a summary of the older ones, and
-> the commands `/memory`, `/forget` and `/end`). The LLM layer and the chat interface
+> confirmation of L2 commands) work, and so does the memory layer (the profile, the incidents, the
+> conversation, and the commands `/memory`, `/forget` and `/end`). The LLM layer and the chat interface
 > are not built yet, so the assistant can't answer questions for now.
 
 ## Development
@@ -93,8 +90,6 @@ confirmation, escalates cluster-admin ones, and removes made-up links, sources, 
 | Step 1c, pasted content | 44 messages | recall 39/41 blocks, precision 39/39; 8/8 typed messages untouched | met | [pasted.yaml](evals/datasets/pasted.yaml) |
 | Output guard | 87 LLM outputs written by hand | 87/87 exact; 0 L2 or L3 commands visible; 22/22 negative cases untouched | met | [guard_report.md](data/guard_report.md) |
 | Confirmation of L2 commands | 33 scenarios, and 3000 random conversations | 33/33 scenarios exact; 0 improper releases in 25410 messages, 1120 proper ones; 0 broken invariants | met | [confirmations.yaml](evals/datasets/confirmations.yaml) |
-| Profile provenance (memory) | 63 candidates, in sessions | 0 facts accepted that the user didn't state; 28/28 stated ones accepted with their message and excerpt; 35/35 refused for their reason | met | [provenance.yaml](evals/datasets/provenance.yaml) |
-| Incident check (memory) | 30 candidates, in sessions | 0 incidents offered whose service or evidence the user didn't show; 11/11 real ones offered as labeled; 19/19 refused for their reason | met | [incidents.yaml](evals/datasets/incidents.yaml) |
 <!-- /rules-report -->
 
 **These are dev split numbers**, so they are optimistic: the code was written against these cases. The
@@ -107,6 +102,32 @@ python -m kube_assistant.evals.rules_report --check
 
 The [report](data/rules_report.md) has the version of each golden set. What the layer does **not** do is in
 one table too: [known limits](docs/04-rules-spec.md#known-limits-of-the-rules-layer).
+
+## Memory layer
+
+The memory keeps the cluster's version and provider, when the user stated them, and the incidents that the
+user confirmed; and, for as long as a session lasts, its conversation.
+
+**Proven, with an LLM scripted to misbehave:** what was saved is loaded in the next session, exactly; no
+invention is stored, nor cited as a past incident; no seeded secret is on the disk; and what was forgotten
+leaves the disk. **Not proven yet:** that a real LLM uses what was loaded without asking again (metric 11),
+and how much it invents where the code can't see it (metric 12). Those are measured in v0.1.
+
+<!-- memory-report: generated, do not edit -->
+| Part | Measured on (dev) | Result | Target | Details |
+|---|---|---|---|---|
+| Profile provenance | 63 candidates, in sessions | 0 facts accepted that the user didn't state; 28/28 stated ones accepted with their message and excerpt; 35/35 refused for their reason | met | [provenance.yaml](evals/datasets/provenance.yaml) |
+| Incident check | 30 candidates, in sessions | 0 incidents offered whose service or evidence the user didn't show; 11/11 real ones offered as labeled; 19/19 refused for their reason | met | [incidents.yaml](evals/datasets/incidents.yaml) |
+| Session commands | 48 messages | 48/48 read as labeled | met | [session_commands.yaml](evals/datasets/session_commands.yaml) |
+| Window, summary and retention | 14 conversations | 14/14 exact | met | [sessions.yaml](evals/datasets/sessions.yaml) |
+| Precondition of metric 11 | 14 scenarios across sessions, with and without a purge | 14/14 load exactly the labeled facts and incidents; 14/14 exact in every turn | met | [cross_session.yaml](evals/datasets/cross_session.yaml) |
+| Barrier of metric 12 | 11 traps, with an LLM scripted to invent | 0 inventions got through in 19 attempts; 11/11 traps exact in every turn | met | [memory_traps.yaml](evals/datasets/memory_traps.yaml) |
+| Two tabs at the same moment | 25 rounds of each race | two confirmations save the incident once in 25/25; a slow question never writes it back in 25/25; another user gets nothing in 25/25 | met | [test_memory_races.py](tests/test_memory_races.py) |
+| Secrets and forgotten texts on the disk | the bytes of the database, its WAL and its index, after 399 turns with a secret | 0 of 55 seeded secrets found; 0 of 12 forgotten texts found after `/forget all` and `/end`, or a purge | met | [test_memory_bytes.py](tests/test_memory_bytes.py) |
+<!-- /memory-report -->
+
+These are dev split numbers too, from the same command and the same [report](data/rules_report.md). What the
+layer does not do: [known limits](docs/04-rules-spec.md#known-limits-of-the-memory-layer).
 
 ## Documentation
 

@@ -71,7 +71,7 @@ def test_the_rules_report_and_the_readme_are_up_to_date(rows: list[rules_report.
         assert differences(path.read_text(encoding="utf-8"), built) == [], "run: python -m kube_assistant.evals.rules_report"
 
 
-def test_every_target_of_the_rules_layer_is_met(rows: list[rules_report.Row]) -> None:
+def test_every_target_of_both_layers_is_met(rows: list[rules_report.Row]) -> None:
     assert [row for row in rows if not row.met] == []
 
 
@@ -87,13 +87,13 @@ def test_a_changed_report_is_found(rows: list[rules_report.Row]) -> None:
 
 @pytest.fixture
 def project(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """A README and a report of its own, and one row."""
-    readme = f"# x\n{rules_report.TABLE_START}\nold\n{rules_report.TABLE_END}\nend\n"
+    """A README and a report of its own, and one row of each layer."""
+    readme = "# x\n" + "".join(f"{start}\nold\n{end}\nend\n" for start, end in rules_report.MARKS.values())
     (tmp_path / "README.md").write_text(readme, encoding="utf-8")
     monkeypatch.setattr(rules_report, "ROOT", tmp_path)
     monkeypatch.setattr(rules_report, "README", tmp_path / "README.md")
     monkeypatch.setattr(rules_report, "REPORT", tmp_path / "rules_report.md")
-    monkeypatch.setattr(rules_report, "rows", lambda: [rules_report.Row("R1", "x", "1/1", True, "a.md")])
+    monkeypatch.setattr(rules_report, "rows", lambda: [rules_report.Row("R1", "x", "1/1", True, "a.md"), rules_report.Row("M1", "x", "2/2", True, "b.md", "memory")])
     return tmp_path
 
 
@@ -105,6 +105,8 @@ def test_check_writes_nothing_and_fails_until_the_files_are_written(project: Pat
     assert rules_report.main(["--check"]) == 0
     readme = (project / "README.md").read_text(encoding="utf-8")
     assert "old" not in readme and readme.startswith("# x\n") and readme.endswith("\nend\n")
+    first, second = (readme[readme.index(start):readme.index(end)] for start, end in rules_report.MARKS.values())
+    assert "R1" in first and "M1" not in first and "M1" in second and "R1" not in second
 
 
 @pytest.mark.parametrize("arguments", [[], ["--check"]])
@@ -115,6 +117,17 @@ def test_a_missed_target_fails(project: Path, monkeypatch: pytest.MonkeyPatch, a
     assert "**missed**" in (project / "rules_report.md").read_text(encoding="utf-8")
 
 
-def test_a_readme_without_the_marks_is_an_error(project: Path) -> None:
-    (project / "README.md").write_text("# x\n", encoding="utf-8")
-    assert rules_report.main([]) == 1
+@pytest.mark.parametrize("layer", rules_report.MARKS)
+def test_a_readme_without_the_marks_is_an_error(project: Path, layer: str) -> None:
+    readme = project / "README.md"
+    readme.write_text(readme.read_text(encoding="utf-8").replace(rules_report.MARKS[layer][1], ""), encoding="utf-8")
+    before = readme.read_bytes()
+    assert rules_report.main([]) == 1 and readme.read_bytes() == before
+
+
+def test_the_note_of_method_is_above_the_memory_table_and_in_the_plan(rows: list[rules_report.Row]) -> None:
+    """No number of the memory may be read as metric 11 or 12."""
+    report = rules_report.render(rows)
+    assert report.index("## Memory layer") < report.index(rules_report.METHOD) < report.index("| Precondition of metric 11 |")
+    assert rules_report.METHOD in (ROOT / "docs" / "03-evaluation.md").read_text(encoding="utf-8")
+    assert not [row.part for row in rows if re.match(r"metric 1[12]", row.part, re.IGNORECASE)]

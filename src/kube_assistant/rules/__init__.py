@@ -8,7 +8,8 @@ This is its public API, and the only thing the orchestrator imports. In a turn:
 * step 9, for memory/: ``find_pasted`` and ``minor_version``, the same readings of a message and of a
   version; ``incident_problem``, the guard's reading of an incident; and ``profile_saved``,
   ``profile_ask`` and ``incident_confirmation``, the notices of the memory; ``redact``, for the summary;
-  and ``command_reply``, what a session command answers.
+  ``command_reply``, what a session command answers; and ``NOTHING_TO_CONFIRM``, what a confirmation that
+  lost a race answers.
 
 ``load_rules`` and ``load_secret_patterns`` read their configuration once, at startup. The other modules
 are internal. ``preprocess`` and ``version_facts`` are also the names of modules: from this package,
@@ -18,7 +19,7 @@ the names are the functions.
 from kube_assistant.rules.command_replies import command_reply
 from kube_assistant.rules.confirmation import offer
 from kube_assistant.rules.guard_edits import GuardFailure
-from kube_assistant.rules.guard_notices import incident_confirmation, profile_ask, profile_saved
+from kube_assistant.rules.guard_notices import NOTHING_TO_CONFIRM, incident_confirmation, profile_ask, profile_saved
 from kube_assistant.rules.incident_text import incident_problem
 from kube_assistant.rules.output_guard import guard
 from kube_assistant.rules.pasted import find_pasted
@@ -32,6 +33,7 @@ from kube_assistant.schemas.preprocess import Preprocessed, PreprocessTrace
 __all__ = [
     "GuardFailure",
     "GuardResult",
+    "NOTHING_TO_CONFIRM",
     "PreprocessTrace",
     "Preprocessed",
     "RuleSet",

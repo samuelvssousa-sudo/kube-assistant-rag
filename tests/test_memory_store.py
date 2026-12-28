@@ -12,11 +12,11 @@ from memory_helpers import PATTERNS, ROOT, SECOND, START, DiesAt, action, answer
 from pydantic import ValidationError
 
 from kube_assistant import memory
-from kube_assistant.memory import CONFLICT_REPLIES, Commit, MemoryStore, MemoryStoreError, retention
+from kube_assistant.memory import Commit, MemoryStore, MemoryStoreError, conflict_reply, retention
 from kube_assistant.memory import store as store_module
 from kube_assistant.memory.migrations import MIGRATIONS
 from kube_assistant.memory.store import _text
-from kube_assistant.rules import preprocess
+from kube_assistant.rules import NOTHING_TO_CONFIRM, preprocess
 from kube_assistant.schemas.memory import SessionState, Summary, TurnWrite
 
 
@@ -42,8 +42,9 @@ def messages(path: Path, session: str = "s1") -> list[tuple[int, str, str]]:
 
 def test_the_connection_is_configured(store: MemoryStore) -> None:
     pragmas = {name: store._db.execute(f"PRAGMA {name}").fetchone()[0]
-               for name in ("journal_mode", "foreign_keys", "busy_timeout", "user_version")}
-    assert pragmas == {"journal_mode": "wal", "foreign_keys": 1, "busy_timeout": 5000, "user_version": len(MIGRATIONS)}
+               for name in ("journal_mode", "foreign_keys", "busy_timeout", "user_version", "secure_delete", "temp_store")}
+    assert pragmas == {"journal_mode": "wal", "foreign_keys": 1, "busy_timeout": 5000, "user_version": len(MIGRATIONS),
+                       "secure_delete": 1, "temp_store": 2}
 
 
 # A migration that some database has run is never edited (migrations.py): a change is a new one.
@@ -276,8 +277,12 @@ def test_a_turn_of_a_session_that_ended_meanwhile_is_not_written(path: Path, sto
 
 
 def test_every_conflict_has_a_fixed_reply() -> None:
-    assert set(CONFLICT_REPLIES) == set(Commit) - {Commit.COMMITTED}
-    assert all(text.strip() for text in CONFLICT_REPLIES.values())
+    lost, asked = (preprocess(message, action(), START, PATTERNS) for message in ("confirm 7f3a", "why?"))
+    assert "changed in another tab" in conflict_reply(Commit.SLOT_CHANGED, asked)
+    assert conflict_reply(Commit.SLOT_CHANGED, lost) == NOTHING_TO_CONFIRM
+    assert {conflict_reply(Commit.SESSION_GONE, message) for message in (None, lost, asked)} == {conflict_reply(Commit.SESSION_GONE)}
+    with pytest.raises(KeyError):
+        conflict_reply(Commit.COMMITTED)
 
 
 # --- retention -----------------------------------------------------------------------------------------
@@ -347,9 +352,9 @@ def test_times_are_stored_in_one_format_that_sorts_as_time() -> None:
 
 def test_the_api_is_exactly_what_the_package_exports() -> None:
     assert sorted(memory.__all__) == memory.__all__ == [
-        "CONFLICT_REPLIES", "Commit", "IncidentUpdate", "MemorySettings", "MemoryStore", "MemoryStoreError",
-        "ProfileUpdate", "Summarize", "SummaryUpdate", "check", "check_incident", "incident_updates",
-        "load_memory_settings", "load_turn", "memory_writes", "profile_updates", "relevant_incidents", "summary_update",
+        "Commit", "MemorySettings", "MemoryStore", "MemoryStoreError", "Summarize", "check", "check_incident",
+        "conflict_reply", "incident_updates", "load_memory_settings", "load_turn", "memory_writes", "profile_updates",
+        "summary_update",
     ]
 
 
