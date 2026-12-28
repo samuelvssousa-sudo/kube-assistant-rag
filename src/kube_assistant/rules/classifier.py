@@ -325,6 +325,8 @@ def _classify_kubectl(
         # For other verbs `--` only ends the flags: what follows are ordinary arguments.
         positionals += tuple(Positional(word) for word in arguments.tail)
 
+    _apply_split_verb(verdict, verb, positionals, rules)
+
     # Targets and flags raise only verbs at L1 or above (rules 1 and 2): a read stays a read,
     # so `get nodes` and `get pods -A` are L0.
     if verb_level >= RiskLevel.L1:
@@ -459,6 +461,19 @@ def _wrapped(wrapper: str, inner: _Verdict) -> _Verdict:
 
 
 # --- level adjustments of one kubectl command -------------------------------------------------
+
+
+def _apply_split_verb(
+    verdict: _Verdict, verb: tuple[str, ...], positionals: tuple[Positional, ...], rules: RuleSet
+) -> None:
+    """`create -n shop token bot` is `create token`: kubectl takes flags between the words of a verb (D71)."""
+    for positional in positionals:
+        longer = (*verb, positional.text.lower())
+        if longer in rules.verb_levels:
+            level = rules.verb_levels[longer]
+            verdict.raise_to(level, f"verb {' '.join(longer)}")
+        if not positional.ambiguous:
+            break
 
 
 def _apply_target_raise(

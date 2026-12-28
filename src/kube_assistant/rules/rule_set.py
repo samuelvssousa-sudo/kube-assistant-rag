@@ -11,7 +11,7 @@ from collections import Counter
 from enum import StrEnum
 from functools import cached_property
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, ValidationInfo, model_validator
 
@@ -107,13 +107,32 @@ class TargetSource(StrictModel):
         return {**data, "source": catalog.source, "resources": catalog.resources}
 
 
+class NamedTargets(StrictModel):
+    """The resource types of one level, written by hand in rules.yaml: a short list that a decision made."""
+
+    names: tuple[Annotated[str, Field(pattern=r"^[a-z]+$")], ...] = Field(min_length=1)      # as the classifier compares them
+
+
+class Targets(StrictModel):
+    """Rule 1, per level. The L3 list can only be the generated one."""
+
+    L3: TargetSource
+    L2: NamedTargets
+
+    @property
+    def names(self) -> dict[RiskLevel, tuple[str, ...]]:
+        """Every spelling of the types of each level."""
+        generated = tuple(name for resource in self.L3.resources for name in resource.names)
+        return {RiskLevel.L3: generated, RiskLevel.L2: self.L2.names}
+
+
 class RuleSet(StrictModel):
     """The R1 policy. Built once per process with :func:`load_rules`."""
 
     version: Literal[1]
     default_level: RiskLevel
     verbs: dict[RiskLevel, tuple[str, ...]]
-    targets: dict[RiskLevel, TargetSource]
+    targets: Targets
     flags: FlagRules
     dry_run: DryRunRules
     wrappers: tuple[str, ...]
@@ -140,10 +159,7 @@ class RuleSet(StrictModel):
             "verbs": [
                 {_normalize_phrase(entry) for entry in entries} for entries in self.verbs.values()
             ],
-            "targets": [
-                {name for resource in target.resources for name in resource.names}
-                for target in self.targets.values()
-            ],
+            "targets": [set(names) for names in self.targets.names.values()],
         }
         for section, names_per_level in tables.items():
             counts = Counter(name for names in names_per_level for name in names)
@@ -232,12 +248,7 @@ class RuleSet(StrictModel):
     @cached_property
     def target_levels(self) -> dict[str, RiskLevel]:
         """Every spelling of a resource type (plural, singular, short name) → level."""
-        return {
-            name: level
-            for level, target in self.targets.items()
-            for resource in target.resources
-            for name in resource.names
-        }
+        return {name: level for level, names in self.targets.names.items() for name in names}
 
     @cached_property
     def wrapper_kinds(self) -> dict[tuple[str, ...], WrapperKind]:

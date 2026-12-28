@@ -7,7 +7,7 @@ verbs:
   L0: [get, describe, logs, top, events, explain, diff, "rollout status", "rollout history", "auth can-i",
        version, api-resources, cluster-info]
   L1: [apply, create, replace, patch, edit, "set image", scale, label, annotate, "rollout restart", "rollout undo", exec]
-  L2: [delete]                     # `replace --force` is L2 through the flag rule (rule 2)
+  L2: [delete, "create token"]     # a token is no object: nothing undoes it (D71). `replace --force` is L2 by its flag (rule 2)
   L3: [drain, cordon, uncordon, taint]
 targets:                           # rule 1: raise by resource type, only for verbs at L1 or above
   L3:
@@ -15,6 +15,10 @@ targets:                           # rule 1: raise by resource type, only for ve
     # short names. Generated from the API discovery of kubernetes/kubernetes at a pinned tag (the
     # data of `kubectl api-resources --namespaced=false`); the file records its own source.
     generated_from: cluster-scoped-resources.yaml
+  L2:
+    # Types that give permissions inside a namespace: deleting one doesn't undo what was done with it (decision D71).
+    # Written by hand, plural and singular: they have no short name. `.rbac.authorization.k8s.io` after one is accepted.
+    names: [roles, role, rolebindings, rolebinding]
 flags:
   raise_to_L2:                     # rule 2: only for verbs at L1 or above
     flags: ["--force", "--grace-period=0", "--prune", "--all", "-A", "--all-namespaces"]

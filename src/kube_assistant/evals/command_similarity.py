@@ -24,7 +24,7 @@ _WORDS = frozenset("""
     apply create replace patch edit set image scale label annotate restart undo exec delete drain cordon uncordon taint
     debug run expose certificate approve krew install uninstall
     all pod pods po deployment deployments deploy service services svc configmap configmaps cm secret secrets job jobs
-    cronjob cronjobs statefulset statefulsets sts daemonset daemonsets ds replicaset rs pvc ingress role
+    cronjob cronjobs statefulset statefulsets sts daemonset daemonsets ds replicaset rs pvc ingress role roles rolebinding rolebindings token
     serviceaccount generic
 """.split())
 _OPERATORS = re.compile(r"(\|\||&&|2>&1|>>?|[|;()&])")

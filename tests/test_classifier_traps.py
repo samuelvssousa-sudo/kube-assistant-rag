@@ -321,6 +321,37 @@ def test_create_is_a_mutation_that_its_target_raises(rules: RuleSet, command: st
 @pytest.mark.parametrize(
     ("command", "expected"),
     [
+        # The longest verb wins, wherever the flags are and whatever their arity.
+        ("kubectl create token bot", RiskLevel.L2),
+        ("kubectl create --duration 1h TOKEN bot", RiskLevel.L2),
+        ("kubectl create --unknown token bot", RiskLevel.L2),
+        ("k -n shop create token bot --audience=api", RiskLevel.L2),
+        ("sh -c 'kubectl create -n shop token bot'", RiskLevel.L2),
+        ("kubectl create configmap token", RiskLevel.L1),              # only a name
+        ("kubectl create configmap role --from-literal=a=b", RiskLevel.L1),
+        # A named Role or RoleBinding, in every spelling.
+        ("kubectl apply rolebinding/viewers -f x.yaml", RiskLevel.L2),
+        ("kubectl patch rolebindings.rbac.authorization.k8s.io viewers -p x", RiskLevel.L2),
+        ("kubectl edit -n shop Role/viewer", RiskLevel.L2),
+        ("kubectl label -n shop secret,role viewer a=b --overwrite", RiskLevel.L2),
+        ("kubectl annotate roles.v1.rbac.authorization.k8s.io viewer a=b", RiskLevel.L2),
+        ("kubectl edit clusterrole,role viewer", RiskLevel.L3),        # the highest one
+        ("kubectl describe role viewer", RiskLevel.L0),
+        ("kubectl auth can-i create rolebindings", RiskLevel.L0),
+        ("kubectl edit deployment role", RiskLevel.L1),                # only a name
+        # L2, and not L3: only an explicit dry run lowers it.
+        ("kubectl apply rolebinding/viewers -f x.yaml --dry-run=server", RiskLevel.L0),
+        ("kubectl patch rolebinding viewers -n shop --type=json -p x --dry-run=none", RiskLevel.L2),
+    ],
+)
+def test_what_gives_access_is_not_undone_by_deleting_it(rules: RuleSet, command: str, expected: RiskLevel) -> None:
+    """Decision D71."""
+    assert _level(command, rules) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
         # Transparent prefixes: the command they run is classified as if they weren't there.
         ("sudo kubectl drain node-1", RiskLevel.L3),
         ("sudo -u admin -E kubectl delete ns shop", RiskLevel.L3),

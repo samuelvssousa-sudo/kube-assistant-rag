@@ -52,6 +52,7 @@ _NAMESPACE_FLAGS = frozenset({"-n", "--namespace"})
 _ALL_NAMESPACES = frozenset({"-A", "--all-namespaces"})
 _SHOWN_FLAGS = frozenset({"--replicas", "-l", "--selector", "--dry-run"})
 _POD_VERBS = frozenset({("exec",), ("attach",), ("logs",), ("port-forward",), ("cp",)})     # their first word is a Pod
+_NAME_VERBS = frozenset({("create", "token")})             # their first word is a name: the verb already says of what
 
 
 def notice(kind: NoticeKind) -> Notice:
@@ -237,8 +238,10 @@ def _part(reading: CommandReading, rules: RuleSet) -> str:
         names = [name] if name else []
         if reading.verb in _POD_VERBS and not name:
             kind, names = "pod", [kind]
+        elif reading.verb in _NAME_VERBS:
+            kind, names = "", [arguments[0]]
         names += arguments[1:]
-        text += f" {kind}" + "".join(f" `{name}`" for name in names)
+        text += (f" {kind}" if kind else "") + "".join(f" `{name}`" for name in names)
     text += _scope(reading)
     if reading.inner:
         text += f", running `{reading.inner[0]}`"

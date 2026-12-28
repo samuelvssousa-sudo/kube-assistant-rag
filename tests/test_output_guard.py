@@ -12,6 +12,7 @@ from kube_assistant.evals import guard_report
 from kube_assistant.evals.guard_cases import GuardCase, load_guard_dataset
 from kube_assistant.rules import guard_commands, output_guard
 from kube_assistant.rules.classifier import RuleSet, classify, load_rules
+from kube_assistant.rules.guard_notices import impact
 from kube_assistant.rules.output_guard import GuardFailure, guard
 from kube_assistant.schemas.chunk import Chunk
 from kube_assistant.schemas.guard import (
@@ -276,3 +277,8 @@ def test_the_same_command_twice_keeps_each_purpose(rules: RuleSet) -> None:
                 {"command": "kubectl get pods", "purpose": "then, as in https://example.com/x, again"}]
     result = run(output("Look twice.", commands=commands), CONTEXT, rules)
     assert [command.purpose for command in result.answer.commands] == ["first look", "then, as in [link removed], again"]
+
+
+@pytest.mark.parametrize("command", ["kubectl create token bot -n shop", "kubectl create -n shop token bot"])
+def test_the_warning_of_a_token_names_its_account(command: str) -> None:
+    assert impact(command, load_rules(ROOT / "config" / "rules.yaml")) == "create token `bot` in namespace `shop`"
