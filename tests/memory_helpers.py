@@ -22,7 +22,7 @@ from kube_assistant.memory import (
 from kube_assistant.rules import load_rules, load_secret_patterns, offer, preprocess
 from kube_assistant.schemas.guard import GuardedAnswer, HeldCommand, Notice, NoticeKind, PendingAction
 from kube_assistant.schemas.llm_output import IncidentCandidate, ProfileCandidate, ProfileKey
-from kube_assistant.schemas.memory import SessionState, TurnWrite
+from kube_assistant.schemas.memory import SessionState, Summary, TurnWrite
 from kube_assistant.schemas.profile import UserMessage
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +31,11 @@ RULES = load_rules(ROOT / "config" / "rules.yaml")
 SETTINGS = load_memory_settings(ROOT / "config" / "memory.yaml").profile
 START = datetime(2026, 5, 4, 9, 0, tzinfo=UTC)
 SECOND = timedelta(seconds=1)
+
+
+def read(store: MemoryStore, session_id: str, user_id: str = "user-1", now: datetime = START) -> SessionState | None:
+    """The session as step 1 reads it. At ``START`` no session of these tests is too old."""
+    return store.session(session_id, user_id, now)
 
 
 def action(token: str = "7f3a", created: datetime = START) -> PendingAction:
@@ -46,14 +51,14 @@ def answer(text: str = "Check the events of the Pod first.", held: PendingAction
 
 
 def turn(state: SessionState, message: str, now: datetime, tag: str = "t", held: PendingAction | None = None,
-         summary: str | None = None) -> TurnWrite:
+         summary: Summary | None = None) -> TurnWrite:
     """The writes of one turn on ``state``: step 1 on the message, and the LLM's answer when it gets one."""
     step_1 = preprocess(message, state.slot, now, PATTERNS)
     slot = step_1.confirmation.slot
     if step_1.reply is None and held is not None:
         slot = offer(slot, held)
     return TurnWrite(
-        session_id=state.session_id, read_version=state.slot_version, user_message_id=f"{tag}-user",
+        session_id=state.session_id, user_id=state.user_id, read_version=state.slot_version, user_message_id=f"{tag}-user",
         assistant_message_id=f"{tag}-assistant", message=step_1,
         answer=answer(held=held) if step_1.reply is None else None, slot=slot, deferred=state.deferred, summary=summary, now=now,
     )
@@ -101,7 +106,7 @@ def session_with_incident(store: MemoryStore, session_id: str, token: str = "7f3
     write = incident_turn(store, state, "payments-api was OOMKilled", START, f"{session_id}-0", incident(), token=token)
     write = _with_incident_id(write, f"inc_{zlib.crc32(session_id.encode()):08x}")
     assert store.commit_turn(write) is Commit.COMMITTED
-    return store.session(session_id)
+    return read(store, session_id)
 
 
 def _with_incident_id(write: TurnWrite, incident_id: str) -> TurnWrite:
@@ -113,7 +118,7 @@ def session_with_action(store: MemoryStore, session_id: str, token: str = "7f3a"
     state = store.open_session(session_id, "user-1", START)
     assert store.commit_turn(turn(state, "how do I remove the stuck pod?", START, f"{session_id}-0",
                                   held=action(token))) is Commit.COMMITTED
-    return store.session(session_id)
+    return read(store, session_id)
 
 
 def dump(path: Path) -> dict[str, list[tuple]]:
@@ -148,7 +153,7 @@ def confirming_tab(path: Path, sessions: list[str], tag: str, barrier, results) 
     """`confirm 7f3a` in every session: the tab read the action before writing."""
     with MemoryStore.open(path) as store:
         for session in sessions:
-            write = turn(store.session(session), "confirm 7f3a", START + SECOND, f"{session}-{tag}")
+            write = turn(read(store, session), "confirm 7f3a", START + SECOND, f"{session}-{tag}")
             barrier.wait()
             results.put((tag, session, store.release(write)))
 
@@ -157,7 +162,7 @@ def asking_tab(path: Path, sessions: list[str], tag: str, barrier, results) -> N
     """A question in every session, slow: it read the action, with its turns, before the other tab wrote."""
     with MemoryStore.open(path) as store:
         for session in sessions:
-            write = turn(store.session(session), "and what does it do to the ReplicaSet?", START + SECOND,
+            write = turn(read(store, session), "and what does it do to the ReplicaSet?", START + SECOND,
                          f"{session}-{tag}")
             barrier.wait()
             results.put((tag, session, store.commit_turn(write)))

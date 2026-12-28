@@ -1,4 +1,5 @@
-"""The typed view of ``config/memory.yaml``: how the provenance check recognizes each key (§4, D46).
+"""The typed view of ``config/memory.yaml``: the limits of a session's context, and how the provenance check
+recognizes each key (§4, D46).
 
 Every regex is compiled at load time, and every way the file can be wrong is refused then, naming the
 entry: a check that runs on every turn never meets a bad configuration.
@@ -14,6 +15,7 @@ from typing import Literal, get_args
 from pydantic import Field, ValidationError, model_validator
 
 from kube_assistant.schemas.llm_output import ProfileKey
+from kube_assistant.schemas.memory import SUMMARY_LENGTH
 from kube_assistant.schemas.profile import EXCERPT_LENGTH, Provider
 from kube_assistant.strict_model import StrictModel
 from kube_assistant.yaml_files import load_yaml_model
@@ -93,8 +95,17 @@ class ProfileSettings(StrictModel):
         return self.provider_of.get(" ".join(text.lower().split()))
 
 
+class SessionSettings(StrictModel):
+    """The short-term memory: what of a session goes into the context (D60, D61)."""
+
+    window_turns: int = Field(ge=1, le=20)
+    summary_turns: int = Field(ge=2, le=20)             # in one call. With 1, a missed turn would never be caught up
+    summary_length: int = Field(ge=200, le=SUMMARY_LENGTH)
+
+
 class MemorySettings(StrictModel):
     version: Literal[1]
+    session: SessionSettings
     profile: ProfileSettings
 
 

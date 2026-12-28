@@ -8,8 +8,9 @@ It only suggests commands; it never runs them or connects to a cluster.
 > retrieval and the rules layer (version facts, secret redaction, pasted content, output guard,
 > confirmation of L2 commands) work, and so does the storage of memory (a turn written whole, a pending
 > action released once even from two tabs, retention), its profile (a cluster version or a cloud
-> provider is saved only when the user stated it) and its incidents (saved only when the user confirms
-> them, with evidence they showed). The LLM layer and the chat interface
+> provider is saved only when the user stated it), its incidents (saved only when the user confirms
+> them, with evidence they showed), and its sessions (the last turns, a summary of the older ones, and
+> the commands `/memory`, `/forget` and `/end`). The LLM layer and the chat interface
 > are not built yet, so the assistant can't answer questions for now.
 
 ## Development

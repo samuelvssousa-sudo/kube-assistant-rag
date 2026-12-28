@@ -88,11 +88,16 @@ def _profile_value(key: ProfileKey, value: str) -> str:
     return _PROVIDER_NAMES.get(value, value) if key == "cloud_provider" else value
 
 
+def profile_text(key: ProfileKey, value: str) -> str:
+    """"cluster version 1.31", "cloud provider AWS"."""
+    return f"{_PROFILE_LABELS[key]} {_profile_value(key, value)}"
+
+
 def profile_saved(key: ProfileKey, value: str, previous: str | None) -> Notice:
     """A fact the user stated, now in the profile: visible, so a misreading is cheap to undo."""
     was = "" if previous is None else f"was {_profile_value(key, previous)}; "
     return Notice(kind=NoticeKind.PROFILE_SAVED, text=(
-        f"Saved to your profile: {_PROFILE_LABELS[key]} {_profile_value(key, value)} ({was}`/forget profile` to undo)"
+        f"Saved to your profile: {profile_text(key, value)} ({was}`/forget profile` to undo)"
     ))
 
 
@@ -123,14 +128,19 @@ def incident_confirmation(pending: PendingIncident) -> Notice:
 def incident_lines(incident: IncidentDraft) -> str:
     """The fields, one per line. The evidence is the user's own text, pasted logs included: in a code span,
     so none of it is read as Markdown."""
-    fence = "`" * (1 + max(map(len, re.findall("`+", incident.evidence)), default=0))
     return "\n".join([
         f"- Service: {incident.service}",
         f"- Symptom: {incident.symptom}",
         f"- Root cause: {incident.root_cause}",
         f"- Fix: {incident.fix or 'not known yet'}",
-        f"- Evidence, from your messages: {fence} {incident.evidence} {fence}",
+        f"- Evidence, from your messages: {code_span(incident.evidence)}",
     ])
+
+
+def code_span(text: str) -> str:
+    """``text``, one line, with a fence longer than any run of backticks in it: nothing closes its span."""
+    fence = "`" * (1 + max(map(len, re.findall("`+", text)), default=0))
+    return f"{fence} {text} {fence}"
 
 
 # --- the replies to a confirmation (architecture §3.3) ------------------------------------------

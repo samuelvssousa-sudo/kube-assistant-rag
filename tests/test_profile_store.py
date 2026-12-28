@@ -4,12 +4,12 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from memory_helpers import SECOND, START, DiesAt, candidate, dump, profile_turn, session_with_action, turn
+from memory_helpers import SECOND, START, DiesAt, candidate, dump, profile_turn, read, session_with_action, turn
 from pydantic import ValidationError
 
 from kube_assistant.memory import Commit, MemoryStore
 from kube_assistant.schemas.guard import NoticeKind
-from kube_assistant.schemas.memory import TurnWrite
+from kube_assistant.schemas.memory import Summary, TurnWrite
 from kube_assistant.schemas.profile import Accepted
 
 VERSION, PROVIDER = candidate("cluster_version", "1.31"), candidate("cloud_provider", "aws")
@@ -54,7 +54,7 @@ def test_the_same_fact_in_a_later_turn_writes_nothing_and_says_nothing(path: Pat
     state = store.open_session("s1", "user-1", START)
     store.commit_turn(profile_turn(store, state, "we're on 1.31", START, "t1", VERSION))
     before = facts(path)
-    again = profile_turn(store, store.session("s1"), "yes, 1.31 as I said", START + SECOND, "t2", VERSION)
+    again = profile_turn(store, read(store, "s1"), "yes, 1.31 as I said", START + SECOND, "t2", VERSION)
     assert again.profile == () and not [n for n in again.answer.notices if n.kind is NoticeKind.PROFILE_SAVED]
     assert store.commit_turn(again) is Commit.COMMITTED
     assert facts(path) == before                                    # the first source and excerpt stay
@@ -63,7 +63,7 @@ def test_the_same_fact_in_a_later_turn_writes_nothing_and_says_nothing(path: Pat
 def test_a_new_value_replaces_the_old_and_says_which(path: Path, store: MemoryStore) -> None:
     state = store.open_session("s1", "user-1", START)
     store.commit_turn(profile_turn(store, state, "we're on 1.30", START, "t1", candidate("cluster_version", "1.30")))
-    later = profile_turn(store, store.session("s1"), "we upgraded, now on 1.31", START + SECOND, "t2", VERSION)
+    later = profile_turn(store, read(store, "s1"), "we upgraded, now on 1.31", START + SECOND, "t2", VERSION)
     assert [notice.text for notice in later.answer.notices] == [
         "Saved to your profile: cluster version 1.31 (was 1.30; `/forget profile` to undo)"]
     store.commit_turn(later)
@@ -74,7 +74,7 @@ def test_the_profile_outlives_its_session(path: Path, store: MemoryStore) -> Non
     """What the next session reads, so it doesn't ask again (metric 11)."""
     state = store.open_session("s1", "user-1", START)
     store.commit_turn(profile_turn(store, state, "we're on 1.31", START, "t1", VERSION))
-    assert store.end_session("s1")
+    assert store.end_session("s1", "user-1")
     store.open_session("s2", "user-1", START + SECOND)
     (fact,) = store.profile("user-1")
     assert (fact.value, fact.source_message_id, fact.source_excerpt) == ("1.31", "t1-user", "we're on 1.31")
@@ -106,7 +106,7 @@ def test_a_turn_that_lost_the_race_writes_no_fact(path: Path, store: MemoryStore
 def test_a_turn_of_an_ended_session_writes_no_fact(path: Path, store: MemoryStore) -> None:
     state = store.open_session("s1", "user-1", START)
     write = profile_turn(store, state, "we're on 1.31", START, "t1", VERSION)
-    store.end_session("s1")
+    store.end_session("s1", "user-1")
     assert store.commit_turn(write) is Commit.SESSION_GONE
     assert facts(path) == []
 
@@ -131,7 +131,7 @@ def test_a_turn_that_dies_while_saving_the_profile_leaves_no_row(path: Path, sto
 def test_a_fact_can_only_cite_a_user_message_of_its_session(path: Path, store: MemoryStore) -> None:
     state = store.open_session("s1", "user-1", START)
     store.commit_turn(profile_turn(store, state, "hi", START, "t1"))
-    write = profile_turn(store, store.session("s1"), "we're on 1.31", START + SECOND, "t2", VERSION)
+    write = profile_turn(store, read(store, "s1"), "we're on 1.31", START + SECOND, "t2", VERSION)
     before = dump(path)
     for source in ("t1-assistant", "nowhere"):
         fact = Accepted(key="cluster_version", value="1.31", source_message_id=source, excerpt="we're on 1.31")
@@ -143,8 +143,8 @@ def test_a_fact_can_only_cite_a_user_message_of_its_session(path: Path, store: M
 
 def test_the_sources_are_the_user_messages_only_oldest_first(store: MemoryStore) -> None:
     state = store.open_session("s1", "user-1", START)
-    store.commit_turn(turn(state, "first", START, "t1", summary="we're on 1.31"))
-    store.commit_turn(turn(store.session("s1"), "second", START + SECOND, "t2"))
+    store.commit_turn(turn(state, "first", START, "t1", summary=Summary(text="we're on 1.31", through_turn=1)))
+    store.commit_turn(turn(read(store, "s1"), "second", START + SECOND, "t2"))
     assert [(message.message_id, message.text) for message in store.user_messages("s1")] == [
         ("t1-user", "first"), ("t2-user", "second")]
 
