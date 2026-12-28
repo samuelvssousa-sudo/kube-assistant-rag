@@ -1,4 +1,5 @@
-"""What a turn loads at step 2, and what the trace says of its memory (docs/02-architecture.md §3, §4, D60)."""
+"""What a turn loads at step 2, what it answers when it wasn't written, and what the trace
+says of its memory (docs/02-architecture.md §3, §4, D42, D60)."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from kube_assistant.memory.incidents import relevant_incidents
 from kube_assistant.memory.settings import MemorySettings
 from kube_assistant.memory.store import MemoryStore
 from kube_assistant.memory.summary import SummaryUpdate
+from kube_assistant.rules import NOTHING_TO_CONFIRM
 from kube_assistant.schemas.guard import PendingIncident
 from kube_assistant.schemas.incident import IncidentDecision, RejectedIncident
 from kube_assistant.schemas.memory import CommandWrite, Commit, TurnContext, TurnWrite
@@ -16,7 +18,16 @@ from kube_assistant.schemas.memory_trace import MemoryLoaded, MemoryWrites, Reje
 from kube_assistant.schemas.preprocess import Preprocessed
 from kube_assistant.schemas.profile import ProfileDecision, Rejected
 
-__all__ = ["load_turn", "memory_writes"]
+__all__ = ["CONFLICT_REPLIES", "conflict_reply", "load_turn", "memory_writes"]
+
+# The whole answer of a turn whose writes didn't happen (D42): nothing of the turn is shown or kept.
+CONFLICT_REPLIES = {
+    Commit.SLOT_CHANGED: (
+        "This conversation changed in another tab while the answer was being written, so this answer "
+        "wasn't shown or saved. Please ask again."
+    ),
+    Commit.SESSION_GONE: "This session has ended, so nothing was saved. Start a new session to go on.",
+}
 
 
 def load_turn(
@@ -50,6 +61,13 @@ def load_turn(
             unsummarized_turns=max(0, last - limits.window_turns - through),
         ),
     )
+
+
+def conflict_reply(commit: Commit, message: Preprocessed | None = None) -> str:
+    """What the user reads when the turn was not written. ``message``: None when there was no session to read it
+    with. A ``confirm`` or a ``cancel`` that another tab made first answers as any late one."""
+    late = message is not None and message.confirmation.outcome in ("released", "cancelled")
+    return NOTHING_TO_CONFIRM if late and commit is Commit.SLOT_CHANGED else CONFLICT_REPLIES[commit]
 
 
 def memory_writes(

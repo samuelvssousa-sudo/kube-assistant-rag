@@ -150,7 +150,7 @@ What it doesn't detect is in the [known limits](#known-limits-of-the-rules-layer
 
 ## Known limits of the rules layer
 
-What the layer doesn't do, in one place, with the memory's checks (`memory/provenance.py` and `memory/incidents.py`), which read with the same readers (step 1c, R2's versions, the guard's commands and links). "Measured" says where a change would show: a test that fails when the limit disappears, a case of a golden set, or a metric of the [evaluation plan](03-evaluation.md#21-metric-table).
+What the layer doesn't do, in one place. "Measured" says where a change would show: a test that fails when the limit disappears, a case of a golden set, or a metric of the [evaluation plan](03-evaluation.md#21-metric-table).
 
 | | Rule | What passes, or is wrong | Why it is accepted | Measured | What would fix it |
 |---|---|---|---|---|---|
@@ -172,6 +172,13 @@ What the layer doesn't do, in one place, with the memory's checks (`memory/prove
 | **K16** | Step 1c | A question stuck to the end of a paste, with no blank line, is taken as part of it. | It looks like an injected line, and that mistake is worse (D38). | `dev-013` of `evals/datasets/pasted.yaml`; metric 8 | The UI, as K15; until then, the prompt says that the question can be there |
 | **K17** | R3 | Code doesn't check `partial` against `full` coverage. | It is a judgment about language. | Metric 7b | Nothing planned |
 | **K18** | Guard | A past incident mentioned without its `[inc_…]` marker or a reference. | Nothing in the output says that it is one. | Metric 12, judged | The same as K5 |
+
+## Known limits of the memory layer
+
+What `memory/` doesn't do, in the same form and with the same numbering. They are here, and not in the architecture, because its checks read with the readers of the rules (step 1c, R2's versions, the guard's commands and links), and one test holds both tables.
+
+| | Part | What passes, or is wrong | Why it is accepted | Measured | What would fix it |
+|---|---|---|---|---|---|
 | **K19** | Profile | A typed version of something else counts as the cluster's, and is stored when the LLM proposes it: another product (*"helm chart version 1.31"*, *"istio 1.22 is installed"*), the client (*"we run kubectl 1.31 locally"*), the past (*"We used to run 1.29"*), a question without its `?` (*"does it work in 1.29"*). | Typed text is enough (§4 of the architecture): what a sentence means is the LLM's reading, and its proposal is the first filter ([D45](02-architecture.md#8-open-decisions)). | `tests/test_known_limits.py`; metric 12 | The notice shows what was saved, and `/forget profile` undoes it; a judge of statements, in the evals |
 | **K20** | Profile | A negation the list lacks, or after the value: *"1.29 is not ours"*, *"we left 1.29 behind"*. | The list is closed (D45): a longer one would also block sentences that negate something else. | `tests/test_known_limits.py`; metric 12 | The same as K19 |
 | **K21** | Profile | A negation about something else blocks the value of its sentence: *"my pod doesn't start, we're on 1.31"* is ambiguous, and the user is asked. | It errs towards asking (D45): one message, against a wrong fact in every later session. | `tests/test_known_limits.py`; metric 11 | Clauses instead of sentences, when a case shows the cost |
@@ -182,3 +189,7 @@ What the layer doesn't do, in one place, with the memory's checks (`memory/prove
 | **K26** | Commands | A question that starts with a one-word path gets the list of commands: *"/healthz returns 500, why?"*. | A message that starts with `/` and a word belongs to the code ([D56](02-architecture.md#8-open-decisions)): a typo of `/forget` must not reach the LLM. | `tests/test_known_limits.py` | A list of known one-word paths, when a case shows the cost |
 | **K27** | Summary | A summary can carry a hallucination into the following turns, or lose something: what the model left out, or what is after 1,500 characters. | It is the LLM's text, and no code can check it against the turns; it is marked as derived, and is never a source ([D62](02-architecture.md#8-open-decisions)). | `tests/test_known_limits.py`; metric 13 | A judge of summaries, in the evals |
 | **K28** | Commands | After `/forget`, the LLM can still read what was deleted, in the turns of the window and in the summary, until the session ends. | `/forget` deletes the memory, not the conversation ([D55](02-architecture.md#8-open-decisions)); it is not saved again without the user. | `tests/test_known_limits.py` | `/forget all` that also ends the session |
+| **K29** | Disk | What was deleted stays in the bytes when another connection is writing, or reads the older pages, at that moment. It leaves with the next `/forget`, `/end` or `purge`. An incident that was cancelled, a value that was replaced and an old summary, which nobody asked to forget, wait in the same way. | The deletion is already written, and holds for every read: failing it, or waiting without a limit, would be worse ([D65](02-architecture.md#8-open-decisions)). | `tests/test_memory_bytes.py` | Trying again in the background |
+| **K30** | Guard | A made-up fact about the cluster, told and not saved: *"Your cluster is on 1.30."* The guard removes it as `v1.30` or `Kubernetes 1.30`, and doesn't see a bare number. | A bare number is not a version claim, because applications have versions too (§3.2 of the architecture). It is not stored: the provenance check refuses it. | `tests/test_known_limits.py`; metric 12, judged | A bare version in a sentence that says *your cluster*, compared with the profile |
+| **K31** | Store | `turns`, `user_messages` and `profile_sources` give the messages of a session to whoever has its ID, and don't ask for the user. | Each turn asks `session` and `load_turn` first, which do, and every write does ([D63](02-architecture.md#8-open-decisions)). | `tests/test_known_limits.py` | The user in those reads too |
+| **K32** | Disk | Copies outside the three files of the database: a backup, a snapshot of the disk, the blocks that the file system or an SSD freed. | The code only reaches its own files. | Not measured: it depends on the computer | Encrypting the disk |

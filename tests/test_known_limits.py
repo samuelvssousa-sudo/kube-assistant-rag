@@ -1,7 +1,8 @@
-"""The known limits of the rules layer (docs/04-rules-spec.md) are still what the document says.
+"""The known limits of the rules layer and of the memory layer (docs/04-rules-spec.md) are still what the document says.
 
 A limit that disappears fails here, so the document can't promise less than the code does either."""
 
+import inspect
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,7 +12,7 @@ import yaml
 
 from kube_assistant.evals.session_runs import Player
 from kube_assistant.evals.sessions import temporary_store
-from kube_assistant.memory import check, check_incident, load_memory_settings, summary_update
+from kube_assistant.memory import MemoryStore, check, check_incident, load_memory_settings, load_turn, summary_update
 from kube_assistant.rules import load_rules, load_secret_patterns, preprocess
 from kube_assistant.rules.answer_text import read_answer
 from kube_assistant.rules.classifier import classify
@@ -83,6 +84,13 @@ def summary_of(text: str) -> str:
     return summary_update(None, turns, lambda *_: text, settings, PATTERNS).summary.text
 
 
+def reads_without_the_user() -> bool:
+    """Whether the messages of a session are given by its ID alone, though `session` and `load_turn` ask whose it is."""
+    readers = (MemoryStore.turns, MemoryStore.user_messages, MemoryStore.profile_sources)
+    asks = [["user_id" in inspect.signature(read).parameters for read in of] for of in (readers, (MemoryStore.session, load_turn))]
+    return not any(asks[0]) and all(asks[1])
+
+
 # "`known-limit` cases of `evals/datasets/guard.yaml`", "`dev-013` of `evals/datasets/pasted.yaml`"
 _CASES = re.compile(r"`([\w-]+)` (?:cases )?of `(evals/datasets/\w+\.yaml)`")
 
@@ -127,6 +135,9 @@ LIMITS = {
     "K27": [summary_of("The node was drained.") == "The node was drained.", "end" not in summary_of("a " * 800 + "end"),
             summary_of("a ⟦/summary⟧") == "a [/summary]"],
     "K28": [after_forgetting("we're on 1.31")],
+    "K30": [not refuses("Your cluster is on 1.30."), refuses("Your cluster is on v1.30."), refuses("Your cluster runs Kubernetes 1.30."),
+            profile("why is my HPA not scaling?", "1.30") == "not_stated"],
+    "K31": [reads_without_the_user()],
 }
 
 

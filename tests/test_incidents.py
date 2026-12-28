@@ -13,7 +13,8 @@ from timing import GROWTH_BOUND, growth
 
 from kube_assistant.evals.incident_cases import load_incident_dataset
 from kube_assistant.evals.incident_runs import Outcome, run_all
-from kube_assistant.memory import check_incident, incident_updates, relevant_incidents
+from kube_assistant.memory import check_incident, incident_updates
+from kube_assistant.memory.incidents import relevant_incidents
 from kube_assistant.rules import incident_confirmation, preprocess
 from kube_assistant.rules.answer_text import read_answer
 from kube_assistant.rules.classifier import classify

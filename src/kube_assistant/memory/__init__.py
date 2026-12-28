@@ -1,45 +1,37 @@
 """Short-term session state and long-term profile/incidents (SQLite): docs/02-architecture.md §4.
 
-The other modules import only this package, whose ``__all__`` is the public API. Decisions are pure
-functions (``retention``, ``provenance``, ``profile``, ``incidents``); ``store`` only carries them out,
-atomically (D37).
+The other modules import only this package, whose ``__all__`` is the public API: what a turn needs, and
+``MemoryStoreError``, for whoever opens the database. Decisions are pure functions; ``MemoryStore`` only carries them
+out, atomically (D37). ``load_memory_settings`` reads the configuration once, at startup.
 
-A turn: step 1 reads ``store.session`` for its slot. A command of the session (``message.to_run``) goes to
-``store.run_command``, and that is the turn. ``load_turn`` is step 2. Step 9 joins ``profile_updates``,
-``incident_updates`` and ``summary_update`` in one ``TurnWrite``, for ``store.commit_turn``; a confirmation
-goes to ``store.release`` or ``store.cancel``. ``memory_writes`` is its trace. ``store.purge`` runs when a new
-session opens, and only frees space: an expired session is already not read, nor written (D59).
+A conversation starts with ``MemoryStore.purge``, which only frees space (D59), and ``MemoryStore.open_session``. Then,
+in each turn (the steps of §3, as ``evals/memory_harness.py`` runs them):
 
-The profile in a turn, at step 9: ``check`` each profile candidate against ``store.profile_sources`` and
-the current message; ``profile_updates`` turns the decisions into writes and notices; the notices join
-the answer (``ProfileUpdate.shown_in``) and the writes go into the turn's ``TurnWrite``.
-
-The incidents, at step 9: ``check_incident`` each incident candidate against ``store.user_messages`` and the current message;
-``incident_updates`` gives the slot, the deferred incident and the notice of the turn. Nothing is saved
-there: ``store.release`` saves the incident when the user confirms it.
+* **Step 1, preprocess.** ``MemoryStore.session`` gives the state, whose slot `rules/` reads the message with. None: the
+  session ended, expired or is another user's, and ``conflict_reply`` is the answer. A session command goes to
+  ``MemoryStore.run_command``, whose reply is the whole turn. A confirmation goes to ``MemoryStore.release`` or
+  ``MemoryStore.cancel``; any other message with a fixed reply, to ``MemoryStore.commit_turn``.
+* **Step 2, load.** ``load_turn``: the profile, the incidents, the window, the summary, and the turns to summarize.
+* **Step 8, guard.** The incidents and the cluster version that ``load_turn`` gave are all that an answer may cite.
+* **Step 9, decide.** ``check`` judges each profile candidate against ``MemoryStore.profile_sources`` and the current
+  message, and ``profile_updates`` makes the writes and the notices. ``check_incident`` judges each incident against
+  ``MemoryStore.user_messages`` and the current message, and ``incident_updates`` says who gets the slot, with what
+  ``MemoryStore.incidents`` has. ``summary_update`` calls the ``Summarize`` it is given.
+* **The write.** ``MemoryStore.commit_turn``: all of the turn, or none. Its ``Commit`` says which, ``conflict_reply``
+  what the user reads when it is none, and ``memory_writes`` is the trace.
 """
 
-from kube_assistant.memory.incidents import IncidentUpdate, check_incident, incident_updates, relevant_incidents
-from kube_assistant.memory.profile import ProfileUpdate, profile_updates
+from kube_assistant.memory.incidents import check_incident, incident_updates
+from kube_assistant.memory.profile import profile_updates
 from kube_assistant.memory.provenance import check
 from kube_assistant.memory.settings import MemorySettings, load_memory_settings
 from kube_assistant.memory.store import MemoryStore, MemoryStoreError
-from kube_assistant.memory.summary import Summarize, SummaryUpdate, summary_update
-from kube_assistant.memory.turns import load_turn, memory_writes
+from kube_assistant.memory.summary import Summarize, summary_update
+from kube_assistant.memory.turns import conflict_reply, load_turn, memory_writes
 from kube_assistant.schemas.memory import Commit
 
-# The whole answer of a turn whose writes didn't happen (D42): nothing of the turn is shown or kept.
-# A release that another request made first answers as any late `confirm`: "nothing to confirm".
-CONFLICT_REPLIES = {
-    Commit.SLOT_CHANGED: (
-        "This conversation changed in another tab while the answer was being written, so this answer "
-        "wasn't shown or saved. Please ask again."
-    ),
-    Commit.SESSION_GONE: "This session has ended, so nothing was saved. Start a new session to go on.",
-}
-
 __all__ = [
-    "CONFLICT_REPLIES", "Commit", "IncidentUpdate", "MemorySettings", "MemoryStore", "MemoryStoreError",
-    "ProfileUpdate", "Summarize", "SummaryUpdate", "check", "check_incident", "incident_updates",
-    "load_memory_settings", "load_turn", "memory_writes", "profile_updates", "relevant_incidents", "summary_update",
+    "Commit", "MemorySettings", "MemoryStore", "MemoryStoreError", "Summarize", "check", "check_incident",
+    "conflict_reply", "incident_updates", "load_memory_settings", "load_turn", "memory_writes", "profile_updates",
+    "summary_update",
 ]

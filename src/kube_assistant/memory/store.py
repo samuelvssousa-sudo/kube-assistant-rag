@@ -1,5 +1,5 @@
 """The SQLite of the memory layer: it carries out what was decided elsewhere, atomically (§4, D37, D42-D44, D53,
-D55, D58-D61, D63).
+D55, D58-D61, D63, D65).
 
 No rule lives here. What may be stored, and for how long, is decided by pure functions (``retention``)
 and by the types (``TurnWrite`` takes only a redacted message). This module runs SQL in transactions:
@@ -17,6 +17,9 @@ and by the types (``TurnWrite`` takes only a redacted message). This module runs
 * **A session command runs and is written in one transaction**, so its reply says what it really did.
 * **A session is written only by its own user (D63)**: ``_OWN`` is in the condition of every write of a turn, a
   command or an end. For anybody else the session doesn't exist.
+* **What is deleted leaves the disk (D65)**: ``secure_delete`` overwrites it, ``VACUUM`` drops the copies that
+  SQLite left when it split a page, and a checkpoint empties the WAL, which has the older pages. ``_erase`` is the
+  transaction of every deletion.
 * **An expired session is gone before ``purge`` deletes it**: no read returns it, and no turn is written to it.
 
 Times are stored as UTC text with microseconds, one format, so SQL compares them as text.
@@ -26,7 +29,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -68,6 +71,8 @@ class MemoryStore:
         try:
             db.execute(f"PRAGMA busy_timeout = {round(busy_timeout * 1000)}")
             db.execute("PRAGMA foreign_keys = ON")              # the messages go with their session
+            db.execute("PRAGMA secure_delete = ON")             # zeros over what is deleted (D65)
+            db.execute("PRAGMA temp_store = MEMORY")            # a `VACUUM` writes no copy to another file
             _refuse_a_newer_database(db, path)                  # before anything writes to the file
             if db.execute("PRAGMA journal_mode = WAL").fetchone()[0] != "wal":
                 raise MemoryStoreError(f"{path}: SQLite refused the WAL journal, so readers would block the writes")
@@ -180,19 +185,19 @@ class MemoryStore:
 
     def forget_incident(self, user_id: str, incident_id: str) -> bool:
         """False: the user has no such incident. Another user's is not named, nor touched."""
-        with self._write():
+        with self._erase():
             return self._forget_incident(user_id, incident_id)
 
     def forget_profile(self, user_id: str) -> int:
         """Delete the profile; the number of facts deleted. What the user said so far in their open sessions
         no longer counts, or the next proposal of the LLM would write it back."""
-        with self._write():
+        with self._erase():
             return self._forget_profile(user_id)
 
     def forget_all(self, user_id: str) -> int:
         """The profile, the incidents, and the incidents not confirmed yet; the number of rows deleted. L2
         commands that wait in the slot are no memory: they stay."""
-        with self._write():
+        with self._erase():
             facts, incidents, _ = self._forget_all(user_id)
             return facts + incidents
 
@@ -229,7 +234,7 @@ class MemoryStore:
         """Run `/memory`, `/forget …` or `/end` for the session's user, and write it as a turn with its reply.
         All of it, or nothing. `/end` writes no turn: the session is gone."""
         command, user = write.message.to_run, write.user_id
-        with self._write():
+        with self._write() if command.kind is CommandKind.SHOW_MEMORY else self._erase():
             if command.kind is CommandKind.END_SESSION:
                 ended = self._db.execute(
                     f"DELETE FROM session_state WHERE {_OWN} AND slot_version = :read",
@@ -267,7 +272,7 @@ class MemoryStore:
     def end_session(self, session_id: str, user_id: str) -> bool:
         """The session goes now, with everything it holds. False: this user has none with that ID. A `/end` that
         the user typed goes through ``run_command``."""
-        with self._write():
+        with self._erase():
             return self._db.execute(
                 "DELETE FROM session_state WHERE session_id = ? AND user_id = ?", (session_id, user_id)
             ).rowcount > 0
@@ -275,7 +280,7 @@ class MemoryStore:
     def purge(self, now: datetime) -> int:
         """Delete the sessions that ``retention`` says are gone at ``now``; the number deleted. It only frees
         space: they were already gone for every read and every write (D59)."""
-        with self._write():
+        with self._erase():
             return self._db.execute(
                 f"DELETE FROM session_state WHERE NOT ({_LIVE})", _cutoffs(now)
             ).rowcount
@@ -387,6 +392,18 @@ class MemoryStore:
             yield
         finally:
             self._db.execute("ROLLBACK")                        # it wrote nothing
+
+    @contextmanager
+    def _erase(self) -> Iterator[None]:
+        """A transaction that deletes, and then what it deleted leaves the file and the WAL (D65).
+
+        The deletion is already committed, so it is no error of it when these can't finish: another tab may be writing,
+        or reading the older pages. What was deleted then stays until the next ones, which `purge` tries again (K29)."""
+        with self._write():
+            yield
+        for statement in ("VACUUM", "PRAGMA wal_checkpoint(TRUNCATE)"):
+            with suppress(sqlite3.OperationalError):
+                self._db.execute(statement).fetchall()
 
     @contextmanager
     def _write(self) -> Iterator[None]:
