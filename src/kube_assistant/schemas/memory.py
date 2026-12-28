@@ -1,16 +1,39 @@
-"""What the memory layer reads and writes for a session (docs/02-architecture.md §4, D37, D42, D48, D52)."""
+"""What the memory layer reads and writes for a session (docs/02-architecture.md §4, D37, D42, D48, D52, D58,
+D60, D61, D63)."""
 
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal
 
-from pydantic import AwareDatetime, Field, NonNegativeInt, model_validator
+from pydantic import AwareDatetime, Field, NonNegativeInt, PositiveInt, model_validator
 
+from kube_assistant.schemas.context import BLOCK_MARKS
 from kube_assistant.schemas.guard import GuardedAnswer, NoticeKind, Pending, PendingIncident
-from kube_assistant.schemas.incident import IncidentDraft
+from kube_assistant.schemas.incident import Incident, IncidentDraft
+from kube_assistant.schemas.memory_trace import MemoryLoaded
 from kube_assistant.schemas.preprocess import Preprocessed
-from kube_assistant.schemas.profile import Accepted
+from kube_assistant.schemas.profile import Accepted, ProfileFact
 from kube_assistant.strict_model import StrictModel
+
+SUMMARY_LENGTH = 1500                       # the most a stored summary has; config/memory.yaml may say less
+
+
+class Turn(StrictModel):
+    """One stored turn, word for word (redacted): what the user sent, and what they read."""
+
+    number: PositiveInt
+    user: str
+    assistant: str
+
+
+class Summary(StrictModel):
+    """What the LLM wrote of the turns 1 to ``through_turn``. Derived: it may be wrong, it is no source of a
+    fact and holds no instruction (§4). The type refuses the marks of a block, so it can't leave its own."""
+
+    derived: Literal[True] = True
+    text: str = Field(min_length=1, max_length=SUMMARY_LENGTH, pattern=rf"^[^{BLOCK_MARKS}]*$")
+    through_turn: PositiveInt
 
 
 class SessionState(StrictModel):
@@ -20,10 +43,27 @@ class SessionState(StrictModel):
     user_id: str
     started_at: AwareDatetime
     updated_at: AwareDatetime
-    summary: str | None
+    summary: Summary | None
     slot: Pending | None
     slot_version: NonNegativeInt
     deferred: IncidentDraft | None          # an incident that waits for an empty slot (§3.3)
+
+
+class TurnContext(StrictModel):
+    """What a turn knows of the conversation and of the user, read at step 2."""
+
+    session: SessionState                   # with the slot, the version to write against, and the summary
+    profile: tuple[ProfileFact, ...]
+    incidents: tuple[Incident, ...]         # the relevant ones (D54)
+    window: tuple[Turn, ...]                # the last turns, oldest first
+    # For the summary of step 9: the turns that this one, once written, leaves out of the window and that
+    # no summary covers. After a failed summary, some of them are out of the window already.
+    falling_out: tuple[Turn, ...]
+    trace: MemoryLoaded
+
+    @property
+    def summary(self) -> Summary | None:
+        return self.session.summary
 
 
 class Commit(StrEnum):
@@ -31,7 +71,7 @@ class Commit(StrEnum):
 
     COMMITTED = "committed"
     SLOT_CHANGED = "slot_changed"           # another request changed the slot since the turn read it
-    SESSION_GONE = "session_gone"           # ended or purged since the turn read it
+    SESSION_GONE = "session_gone"           # ended or expired since the turn read it, or another user's (D63)
 
 
 class TurnWrite(StrictModel):
@@ -43,6 +83,7 @@ class TurnWrite(StrictModel):
     """
 
     session_id: str
+    user_id: str                            # who sent the message: only the session's user writes to it (D63)
     read_version: NonNegativeInt            # the `slot_version` of the state the turn read
     user_message_id: str = Field(min_length=1)
     assistant_message_id: str = Field(min_length=1)
@@ -52,7 +93,7 @@ class TurnWrite(StrictModel):
     # After the turn. No default: a turn that forgot it would delete the incident that waits. A release and
     # a cancel leave it as it is.
     deferred: IncidentDraft | None
-    summary: str | None = None              # None: as it was
+    summary: Summary | None = None          # None: as it was
     profile: tuple[Accepted, ...] = ()      # new values only: each announced by a notice of the answer
     now: AwareDatetime
 
@@ -63,6 +104,10 @@ class TurnWrite(StrictModel):
         skipped = self.message.reply is not None
         if skipped == (self.answer is not None):
             raise ValueError("there is an answer of the LLM exactly when step 1 lets the message through")
+        if self.message.to_run is not None:
+            raise ValueError("a session command is written by `run_command` (D58)")
+        if skipped and self.summary is not None:
+            raise ValueError("a turn that step 1 answered makes no summary")
         self._check_slot()
         keys = [fact.key for fact in self.profile]
         if len(set(keys)) < len(keys):
@@ -97,3 +142,35 @@ class TurnWrite(StrictModel):
         if self.answer is None:
             return self.message.reply
         return "\n\n".join([self.answer.answer, *(notice.text for notice in self.answer.notices)])
+
+
+class CommandWrite(StrictModel):
+    """A session command, to run and to write as a turn, in one transaction (D58). Its reply is not here: it
+    says what the transaction found."""
+
+    session_id: str
+    user_id: str                            # who sent it: the command runs on their memory (D63)
+    read_version: NonNegativeInt
+    user_message_id: str = Field(min_length=1)
+    assistant_message_id: str = Field(min_length=1)
+    message: Preprocessed
+    now: AwareDatetime
+
+    @model_validator(mode="after")
+    def _consistent(self) -> CommandWrite:
+        if self.user_message_id == self.assistant_message_id:
+            raise ValueError("the two messages of a turn have two ids")
+        if self.message.to_run is None:
+            raise ValueError("only a command that step 1 recognized is run")
+        return self
+
+
+class CommandRun(StrictModel):
+    commit: Commit
+    reply: str | None                       # None: the command didn't run, and nothing changed
+
+    @model_validator(mode="after")
+    def _consistent(self) -> CommandRun:
+        if (self.reply is not None) != (self.commit is Commit.COMMITTED):
+            raise ValueError("a command has a reply exactly when it ran")
+        return self

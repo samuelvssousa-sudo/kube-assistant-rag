@@ -18,6 +18,7 @@ from memory_helpers import (
     incident,
     incident_turn,
     profile_turn,
+    read,
     session_with_action,
     session_with_incident,
     turn,
@@ -50,11 +51,11 @@ def test_an_offered_incident_is_not_saved_until_it_is_confirmed(store: MemorySto
     assert store.incidents("user-1") == ()
     assert store.commit_turn(turn(state, "what does it mean?", START + SECOND, "q")) is Commit.COMMITTED
     later = START + 2 * SECOND
-    assert store.release(turn(store.session("s1"), "confirm 7f3a", later, "c")) is Commit.COMMITTED
+    assert store.release(turn(read(store, "s1"), "confirm 7f3a", later, "c")) is Commit.COMMITTED
     (saved,) = store.incidents("user-1")
     assert dict(saved) == {**dict(state.slot.incident), "incident_id": state.slot.incident_id, "session_id": "s1",
                            "confirmed_at": later}
-    assert saved.occurred_at == START and store.session("s1").slot is None
+    assert saved.occurred_at == START and read(store, "s1").slot is None
     assert store.incidents("user-2") == ()
 
 
@@ -67,13 +68,13 @@ def test_anything_else_saves_nothing(store: MemoryStore, message: str) -> None:
 def test_a_cancel_saves_nothing_and_empties_the_slot(store: MemoryStore) -> None:
     state = session_with_incident(store, "s1")
     assert store.cancel(turn(state, "cancel", START + SECOND, "c")) is Commit.COMMITTED
-    assert store.incidents("user-1") == () and store.session("s1").slot is None
+    assert store.incidents("user-1") == () and read(store, "s1").slot is None
 
 
 def test_an_incident_outlives_its_session(store: MemoryStore) -> None:
     """What the next session loads (UC6)."""
     store.release(turn(session_with_incident(store, "s1"), "confirm 7f3a", START + SECOND, "c"))
-    assert store.end_session("s1")
+    assert store.end_session("s1", "user-1")
     assert [saved.service for saved in store.incidents("user-1")] == ["payments-api"]
 
 
@@ -122,15 +123,15 @@ def test_a_displaced_incident_waits_for_the_commands_and_is_offered_again(store:
     first = state.slot.incident
     write = incident_turn(store, state, "delete the stuck pod", START + SECOND, "l2", held=action("b0b0"))
     assert store.commit_turn(write) is Commit.COMMITTED
-    state = store.session("s1")
+    state = read(store, "s1")
     assert isinstance(state.slot, PendingAction) and state.deferred == first
     # A wrong token and the release answer without the LLM: they leave it as it is, and offer nothing.
     store.commit_turn(turn(state, "confirm 0000", START + 2 * SECOND, "w"))
-    store.release(turn(store.session("s1"), "confirm b0b0", START + 3 * SECOND, "r"))
-    state = store.session("s1")
+    store.release(turn(read(store, "s1"), "confirm b0b0", START + 3 * SECOND, "r"))
+    state = read(store, "s1")
     assert state.slot is None and state.deferred == first and store.incidents("user-1") == ()
     store.commit_turn(incident_turn(store, state, "thanks", START + 4 * SECOND, "n", token="5afe"))
-    state = store.session("s1")
+    state = read(store, "s1")
     assert isinstance(state.slot, PendingIncident) and state.slot.token == "5afe" and state.deferred is None
     assert state.slot.incident == first                             # the day of the diagnosis, not of the offer
     store.release(turn(state, "confirm 5afe", START + 5 * SECOND, "s"))
@@ -140,7 +141,7 @@ def test_a_displaced_incident_waits_for_the_commands_and_is_offered_again(store:
 def test_a_deferred_incident_goes_with_its_session(path: Path, store: MemoryStore) -> None:
     state = session_with_incident(store, "s1")
     store.commit_turn(incident_turn(store, state, "delete it", START + SECOND, "l2", held=action("b0b0")))
-    store.end_session("s1")
+    store.end_session("s1", "user-1")
     assert dump(path)["session_state"] == [] and dump(path)["incidents"] == []
 
 
@@ -181,10 +182,10 @@ def test_a_forgotten_profile_is_not_written_back_from_what_was_said_before(store
     state = store.open_session("s1", "user-1", START)
     store.commit_turn(profile_turn(store, state, "we're on 1.31", START, "t1", VERSION))
     assert store.forget_profile("user-1") == 1 and store.profile("user-1") == ()
-    again = profile_turn(store, store.session("s1"), "and the ingress?", START + SECOND, "t2", VERSION)
+    again = profile_turn(store, read(store, "s1"), "and the ingress?", START + SECOND, "t2", VERSION)
     assert again.profile == () and store.commit_turn(again) is Commit.COMMITTED
     assert [message.message_id for message in store.user_messages("s1")] == ["t1-user", "t2-user"]
-    said = profile_turn(store, store.session("s1"), "it is 1.31 after all", START + 2 * SECOND, "t3", VERSION)
+    said = profile_turn(store, read(store, "s1"), "it is 1.31 after all", START + 2 * SECOND, "t3", VERSION)
     assert store.commit_turn(said) is Commit.COMMITTED
     assert [fact.source_message_id for fact in store.profile("user-1")] == ["t3-user"]
 
@@ -198,16 +199,16 @@ def test_a_turn_that_was_running_does_not_write_the_profile_back(store: MemorySt
 
 def test_forget_all_leaves_nothing_of_the_user_and_everything_of_the_others(path: Path, store: MemoryStore) -> None:
     store.release(turn(session_with_incident(store, "s1"), "confirm 7f3a", START + SECOND, "c"))
-    store.commit_turn(profile_turn(store, store.session("s1"), "we're on 1.31", START + SECOND, "p", VERSION))
+    store.commit_turn(profile_turn(store, read(store, "s1"), "we're on 1.31", START + SECOND, "p", VERSION))
     waiting, commands = session_with_incident(store, "s2"), session_with_action(store, "s3")
     store.commit_turn(incident_turn(store, commands, SAID, START + SECOND, "d", incident()))
-    assert store.session("s3").deferred
+    assert read(store, "s3").deferred
     other = store.open_session("s4", "user-2", START)
     store.commit_turn(profile_turn(store, other, "we're on 1.31", START, "o", VERSION))
     assert store.forget_all("user-1") == 2
     assert dump(path)["incidents"] == [] and [row[0] for row in dump(path)["profile_facts"]] == ["user-2"]
-    assert store.session("s2").slot is None and store.session("s3").deferred is None
-    assert isinstance(store.session("s3").slot, PendingAction)      # held commands are no memory
+    assert read(store, "s2").slot is None and read(store, "s3").deferred is None
+    assert isinstance(read(store, "s3").slot, PendingAction)      # held commands are no memory
     assert store.release(turn(waiting, "confirm 7f3a", START + SECOND, "late")) is Commit.SLOT_CHANGED
 
 
@@ -225,7 +226,7 @@ def test_what_must_hold_in_any_conversation(store: MemoryStore) -> None:
         now, expected = START, []
         for number in range(rng.randint(8, 15)):
             now += rng.choice([1, 1, 1, 60, 60, 200, 599, 600]) * SECOND
-            state, tag = store.session(session), f"{session}-{number}"
+            state, tag = read(store, session, user, now), f"{session}-{number}"
             slot = state.slot
             token = slot.token if slot else "0000"
             message = rng.choice([f"confirm {token}", "confirm 0000", "cancel", SAID, SAID, "and then?"])
@@ -249,7 +250,7 @@ def test_what_must_hold_in_any_conversation(store: MemoryStore) -> None:
                     write = incident_turn(store, state, message, now, tag, *proposals, held=held,
                                           token=f"{conversation:03x}{number:x}")
                 assert store.commit_turn(write) is Commit.COMMITTED
-            after = store.session(session)
+            after = read(store, session, user, now)
             waited = write.message.confirmation.slot
             if isinstance(waited, PendingAction):
                 assert isinstance(after.slot, PendingAction)

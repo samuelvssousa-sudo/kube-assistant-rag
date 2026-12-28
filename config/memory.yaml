@@ -1,4 +1,12 @@
-# What the profile's provenance check reads (memory/provenance.py; docs/02-architecture.md §4, D45-D48).
+# The settings of the memory (docs/02-architecture.md §4).
+#
+# session: what of a conversation goes into the context (memory/turns.py, memory/summary.py; D60, D61).
+#
+#   window_turns     the last turns, word for word
+#   summary_turns    the most turns that one summary call reads: a delay is caught up in steps
+#   summary_length   the most characters of the stored summary, at most 1500
+#
+# profile: what the provenance check reads (memory/provenance.py; D45-D48).
 #
 # The keys and the canonical providers are a closed list in code (schemas/profile.py): this file says
 # how each is recognized, not which exist. Loading refuses a missing or unknown key or provider, a word
@@ -18,6 +26,11 @@
 # Cost: each regex starts with a literal and bounds what it skips, so the check stays linear.
 
 version: 1
+
+session:
+  window_turns: 6
+  summary_turns: 6
+  summary_length: 1500
 
 profile:
   excerpt_length: 120

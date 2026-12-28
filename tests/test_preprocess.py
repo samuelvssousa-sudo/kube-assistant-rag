@@ -81,7 +81,7 @@ def test_no_secret_is_anywhere_in_the_result_or_the_trace(case) -> None:
 
 def test_no_field_has_the_raw_message() -> None:
     # By schema, as for a finding (D27): a new field here is a decision, not a side effect.
-    assert set(Preprocessed.model_fields) == {"confirmation", "reply", "text", "secrets", "pasted"}
+    assert set(Preprocessed.model_fields) == {"confirmation", "command", "reply", "text", "secrets", "pasted"}
     marker = SECRET.partition("=")[2]
     assert marker not in f"{step(SECRET)!r}"
 
@@ -108,6 +108,7 @@ def test_the_trace_has_counts_and_no_text() -> None:
     assert json.loads(trace.model_dump_json()) == {
         "secrets_redacted": {"password_assignment": 1}, "pasted_blocks": 0,
         "confirmation": {"outcome": "wrong_token", "action_id": "act-0001"},
+        "command": None,
     }
     assert step("cancel", None).trace.confirmation.action_id is None
 
@@ -123,8 +124,8 @@ def test_the_example_of_the_architecture_is_a_valid_trace() -> None:
 def test_the_api_is_exactly_what_the_package_exports() -> None:
     assert sorted(rules.__all__) == rules.__all__ == [
         "GuardFailure", "GuardResult", "PreprocessTrace", "Preprocessed", "RuleSet", "SecretPatterns",
-        "describe", "find_pasted", "guard", "incident_confirmation", "incident_problem", "load_rules", "load_secret_patterns", "minor_version", "offer",
-        "preprocess", "profile_ask", "profile_saved", "version_facts",
+        "command_reply", "describe", "find_pasted", "guard", "incident_confirmation", "incident_problem", "load_rules", "load_secret_patterns", "minor_version", "offer",
+        "preprocess", "profile_ask", "profile_saved", "redact", "version_facts",
     ]
     assert all(callable(getattr(rules, name)) for name in rules.__all__)
 

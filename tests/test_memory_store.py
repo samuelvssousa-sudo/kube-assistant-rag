@@ -8,7 +8,7 @@ from datetime import timedelta, timezone
 from pathlib import Path
 
 import pytest
-from memory_helpers import PATTERNS, ROOT, SECOND, START, DiesAt, action, answer, dump, session_with_action, turn
+from memory_helpers import PATTERNS, ROOT, SECOND, START, DiesAt, action, answer, dump, read, session_with_action, turn
 from pydantic import ValidationError
 
 from kube_assistant import memory
@@ -17,7 +17,7 @@ from kube_assistant.memory import store as store_module
 from kube_assistant.memory.migrations import MIGRATIONS
 from kube_assistant.memory.store import _text
 from kube_assistant.rules import preprocess
-from kube_assistant.schemas.memory import SessionState, TurnWrite
+from kube_assistant.schemas.memory import SessionState, Summary, TurnWrite
 
 
 @pytest.fixture
@@ -47,7 +47,7 @@ def test_the_connection_is_configured(store: MemoryStore) -> None:
 
 
 # A migration that some database has run is never edited (migrations.py): a change is a new one.
-PINNED = ["0da851e59bbc303e", "3b993338ee98f10e"]
+PINNED = ["0da851e59bbc303e", "3b993338ee98f10e", "ae771a5639fca687"]
 
 
 def test_the_migrations_already_written_are_not_edited() -> None:
@@ -137,29 +137,29 @@ def test_a_raw_message_is_a_type_error() -> None:
 
 def test_the_turns_are_numbered_and_the_summary_kept_until_replaced(path: Path, store: MemoryStore) -> None:
     store.open_session("s1", "user-1", START)
-    for number, summary in enumerate(["first", None, "third"], start=1):
-        state = store.session("s1")
+    for number, summary in enumerate([Summary(text="first", through_turn=1), None, Summary(text="third", through_turn=2)], start=1):
+        state = read(store, "s1")
         assert store.commit_turn(turn(state, f"question {number}", START + number * SECOND, f"t{number}", summary=summary)) \
             is Commit.COMMITTED
-        assert store.session("s1").summary == {1: "first", 2: "first", 3: "third"}[number]
+        assert read(store, "s1").summary.text == {1: "first", 2: "first", 3: "third"}[number]
     assert [(number, role) for number, role, _ in messages(path)] == [
         (1, "user"), (1, "assistant"), (2, "user"), (2, "assistant"), (3, "user"), (3, "assistant")]
-    assert store.session("s1").updated_at == START + 3 * SECOND
+    assert read(store, "s1").updated_at == START + 3 * SECOND
 
 
 def test_the_slot_version_changes_exactly_when_the_slot_does(store: MemoryStore) -> None:
     store.open_session("s1", "user-1", START)
-    versions = [store.session("s1").slot_version]
+    versions = [read(store, "s1").slot_version]
     steps = [("a question", None), ("another", None), ("delete it", action()), ("what does it do?", None),
              ("wrong", None)]
     for number, (message, held) in enumerate(steps, start=1):
-        state = store.session("s1")
+        state = read(store, "s1")
         message = "confirm 0000" if message == "wrong" else message
         assert store.commit_turn(turn(state, message, START + number * SECOND, f"t{number}", held=held)) is Commit.COMMITTED
-        versions.append(store.session("s1").slot_version)
+        versions.append(read(store, "s1").slot_version)
     # no slot, no slot, held, a turn less, a turn less (wrong token)
     assert versions == [0, 0, 0, 1, 2, 3]
-    assert store.session("s1").slot.turns_left == 1
+    assert read(store, "s1").slot.turns_left == 1
 
 
 def test_a_message_that_skips_the_llm_is_stored_with_its_fixed_reply(path: Path, store: MemoryStore) -> None:
@@ -232,7 +232,7 @@ def test_the_second_of_two_confirmations_finds_nothing(path: Path, store: Memory
     first, second = (turn(state, "confirm 7f3a", START + SECOND, tag) for tag in ("a", "b"))
     assert store.release(first) is Commit.COMMITTED
     assert store.release(second) is Commit.SLOT_CHANGED
-    assert store.session("s1").slot is None
+    assert read(store, "s1").slot is None
     assert [role for _, role, _ in messages(path)].count("user") == 2       # the first turn and one release
 
 
@@ -264,12 +264,12 @@ def test_a_new_action_replaces_the_one_another_tab_did_not_see(store: MemoryStor
     stale = turn(state, "confirm 7f3a", START + 2 * SECOND, "b")
     assert store.commit_turn(newer) is Commit.COMMITTED
     assert store.release(stale) is Commit.SLOT_CHANGED                    # the token died with its action
-    assert store.session("s1").slot.token == "b0b0"
+    assert read(store, "s1").slot.token == "b0b0"
 
 
 def test_a_turn_of_a_session_that_ended_meanwhile_is_not_written(path: Path, store: MemoryStore) -> None:
     state = session_with_action(store, "s1")
-    assert store.end_session("s1") and not store.end_session("s1")
+    assert not store.end_session("s1", "user-2") and store.end_session("s1", "user-1") and not store.end_session("s1", "user-1")
     assert store.commit_turn(turn(state, "and then?", START + SECOND)) is Commit.SESSION_GONE
     assert store.release(turn(state, "confirm 7f3a", START + SECOND)) is Commit.SESSION_GONE
     assert dump(path)["messages"] == [] and dump(path)["session_state"] == []
@@ -283,8 +283,10 @@ def test_every_conflict_has_a_fixed_reply() -> None:
 # --- retention -----------------------------------------------------------------------------------------
 
 def session_at(store: MemoryStore, session: str, started_ago: timedelta, idle_for: timedelta, now) -> None:
+    """A session with one turn, and the times set by hand: a turn a week after the start would be refused."""
     state = store.open_session(session, "user-1", now - started_ago)
-    assert store.commit_turn(turn(state, "a question", now - idle_for, f"{session}-t")) is Commit.COMMITTED
+    assert store.commit_turn(turn(state, "a question", now - started_ago, f"{session}-t")) is Commit.COMMITTED
+    store._db.execute("UPDATE session_state SET updated_at = ? WHERE session_id = ?", (_text(now - idle_for), session))
 
 
 def test_purge_deletes_exactly_at_the_edges_and_never_the_profile_or_incidents(path: Path, store: MemoryStore) -> None:
@@ -325,8 +327,9 @@ def test_purge_agrees_with_the_rule_of_retention(path: Path, store: MemoryStore)
         idle_for = min(started_ago, chance.choice(edges) + timedelta(microseconds=chance.randint(-3, 3)))
         session_at(store, f"r{number}", started_ago, idle_for, now)
         sessions[f"r{number}"] = retention.expired(now - started_ago, now - idle_for, now)
+    read_before = {name for name in sessions if read(store, name, now=now)}         # nobody purged yet (D59)
     store.purge(now)
-    assert {row[0] for row in dump(path)["session_state"]} == {name for name, gone in sessions.items() if not gone}
+    assert read_before == {row[0] for row in dump(path)["session_state"]} == {name for name, gone in sessions.items() if not gone}
     assert 50 < sum(sessions.values()) < 250
 
 
@@ -345,8 +348,8 @@ def test_times_are_stored_in_one_format_that_sorts_as_time() -> None:
 def test_the_api_is_exactly_what_the_package_exports() -> None:
     assert sorted(memory.__all__) == memory.__all__ == [
         "CONFLICT_REPLIES", "Commit", "IncidentUpdate", "MemorySettings", "MemoryStore", "MemoryStoreError",
-        "ProfileUpdate", "check", "check_incident", "incident_updates", "load_memory_settings", "profile_updates",
-        "relevant_incidents",
+        "ProfileUpdate", "Summarize", "SummaryUpdate", "check", "check_incident", "incident_updates",
+        "load_memory_settings", "load_turn", "memory_writes", "profile_updates", "relevant_incidents", "summary_update",
     ]
 
 
@@ -374,7 +377,7 @@ def test_preprocess_and_the_store_agree_on_what_is_redacted(path: Path, store: M
     secret = "password=FAKE-s3cr3t-value"
     state = store.open_session("s1", "user-1", START)
     step_1 = preprocess(f"confirm {secret}", state.slot, START, PATTERNS)
-    write = TurnWrite(session_id="s1", read_version=0, user_message_id="u", assistant_message_id="a",
+    write = TurnWrite(session_id="s1", user_id="user-1", read_version=0, user_message_id="u", assistant_message_id="a",
                       message=step_1, answer=None, slot=None, deferred=None, now=START)
     assert store.commit_turn(write) is Commit.COMMITTED
     assert "FAKE-s3cr3t-value" not in repr(dump(path))

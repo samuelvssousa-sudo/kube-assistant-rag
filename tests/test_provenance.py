@@ -19,7 +19,7 @@ from kube_assistant.memory import MemoryStore, check, load_memory_settings, prof
 from kube_assistant.memory.provenance import excerpt
 from kube_assistant.rules import preprocess
 from kube_assistant.schemas.guard import GuardedAnswer, Notice, NoticeKind
-from kube_assistant.schemas.memory import TurnWrite
+from kube_assistant.schemas.memory import Summary, TurnWrite
 from kube_assistant.schemas.profile import Accepted, ProfileFact, Rejected, Rejection, UserMessage
 from kube_assistant.yaml_files import InvalidFileError
 
@@ -62,8 +62,9 @@ def test_a_reply_or_the_summary_is_never_a_source(tmp_path: Path, key: str, valu
         step_1 = preprocess("which version supports sidecars?", None, START, PATTERNS)
         answer = GuardedAnswer(answer=stated, citations=(), commands=(), notices=(), pending_action=None,
                                coverage="full", incident_refs=())
-        store.commit_turn(TurnWrite(session_id="s1", read_version=0, user_message_id="u1", assistant_message_id="a1",
-                                    message=step_1, answer=answer, slot=None, deferred=None, summary=stated, now=START))
+        store.commit_turn(TurnWrite(session_id="s1", user_id="user-1", read_version=0, user_message_id="u1", assistant_message_id="a1",
+                                    message=step_1, answer=answer, slot=None, deferred=None,
+                                    summary=Summary(text=stated, through_turn=1), now=START))
         assert [message.message_id for message in store.user_messages("s1")] == ["u1"]
         current = UserMessage.of("u2", preprocess("and then?", state.slot, START, PATTERNS))
         decision = check(candidate(key, value), (*store.user_messages("s1"), current), SETTINGS)

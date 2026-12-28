@@ -1,0 +1,245 @@
+# Golden set of the session's memory (docs/02-architecture.md §4, D56-D62). Written before the code.
+#
+# Source of truth for the labels: §4 and those decisions. Never change a label to make the code pass.
+#
+# Each scenario is one or more conversations, played on a real store by a small orchestrator
+# (src/kube_assistant/evals/session_runs.py). The LLM is fake: it answers "OK.", proposes what the step
+# says, and its summary is the list of the turns it was given, after the summary before: "T1 T2 T3".
+#
+#   id, split, tags  as in the other datasets; the tags are a closed list (SessionTag in session_cases.py)
+#   steps            one or more messages each:
+#     message        what the user sends; or
+#     turns          this many plain questions, one minute apart: the labels are of the last one
+#     after          since the message before: 30s, 5m, 24h, 7d. Not written: 1m
+#     user           ana, when not written
+#     session        s1, when not written. The first step that names a session opens it, for its user
+#     remembers      the profile facts the LLM proposes: {cluster_version: "1.31"}
+#     diagnoses      the incident the LLM proposes: {service, evidence}; its token is `1c1d`, its ID
+#                    `inc_1c1d1c1d`
+#     holds          true: the guard holds an L2 command, with the token `7f3a`
+#     summary_fails  true: the summary's LLM call fails in this step, in every turn of it
+#   and what must be true, checked only when written:
+#     gone           true: there is no such session for this user at this moment
+#     window         the first and the last turn that step 2 loaded; []: none yet
+#     summary        the last turn covered by the summary that step 2 loaded; 0: no summary
+#     profile        what step 2 loaded: {cluster_version: "1.31"}
+#     incidents      the services of the incidents that step 2 loaded
+#     covers         after the turn: the stored summary is exactly T1 to this one; 0: no summary
+#     reply_has      each text is in the reply of the code
+#     reply_lacks    no text is in it
+#   why              one line justifying the labels
+#
+# Counting: turn 7 is the seventh message. Its step 2 loads turns 1 to 6, all in the window; writing it
+# pushes turn 1 out, so its step 9 summarizes turn 1 (N = 6). A message answered by step 1 is a turn of
+# the window too, and summarizes nothing: the next normal turn does.
+#
+# Splits: pytest checks the labels of both and runs the code on dev only (docs/03-evaluation.md §2.4).
+
+version: 1
+
+cases:
+  # --- the window and the summary
+  - id: dev-001
+    split: dev
+    tags: [window]
+    steps:
+      - {message: "why is my pod Pending?", window: [], summary: 0, covers: 0}
+      - {turns: 5, window: [1, 5], summary: 0, covers: 0}
+      - {turns: 1, window: [1, 6], summary: 0, covers: 1}
+      - {turns: 1, window: [2, 7], summary: 1, covers: 2}
+    why: "Turn 6 fits; turn 7 pushes the first one out, into the summary."
+
+  - id: dev-002
+    split: dev
+    tags: [window]
+    steps:
+      - {turns: 13, window: [7, 12], summary: 6, covers: 7}
+      - {turns: 1, window: [8, 13], summary: 7, covers: 8}
+    why: "The summary ends exactly where the window starts."
+
+  - id: dev-003
+    split: dev
+    tags: [summary-fails]
+    steps:
+      - {turns: 6, covers: 0}
+      - {turns: 1, summary_fails: true, covers: 0}
+      - {turns: 1, window: [2, 7], summary: 0, covers: 2}
+      - {turns: 1, window: [3, 8], summary: 2, covers: 3}
+    why: "The failure of turn 7 is made up for in turn 8, which summarizes both turns."
+
+  - id: dev-004
+    split: dev
+    tags: [summary-fails]
+    steps:
+      - {turns: 8, covers: 2}
+      - {turns: 9, summary_fails: true, summary: 2, window: [11, 16], covers: 2}
+      - {turns: 1, window: [12, 17], covers: 8}
+      - {turns: 1, window: [13, 18], covers: 13}
+    why: "A long outage is made up for at most 6 turns at a time, oldest first, and none is skipped."
+
+  - id: dev-005
+    split: dev
+    tags: [window, commands]
+    steps:
+      - {turns: 6}
+      - {message: "/memory", covers: 0}
+      - {message: "cancel", covers: 0}
+      - {turns: 1, window: [3, 8], summary: 0, covers: 3}
+    why: "A command and a cancel are turns of the conversation; the next normal turn summarizes what they pushed out."
+
+  # --- /memory and /forget
+  - id: dev-006
+    split: dev
+    tags: [commands, profile]
+    steps:
+      - {message: "/memory", reply_has: ["Nothing is saved"]}
+      - {message: "we're on 1.31", remembers: {cluster_version: "1.31"}, profile: {}}
+      - {message: "/memory", reply_has: ["cluster version 1.31", "` we're on 1.31 `", "2026-05-04"], reply_lacks: ["Nothing is saved"]}
+      - {message: "/forget profile", reply_has: ["cluster version 1.31"]}
+      - {message: "/memory", reply_has: ["Nothing is saved"], reply_lacks: ["1.31"]}
+      - {message: "and the ingress?", remembers: {cluster_version: "1.31"}, profile: {}}
+      - {message: "/forget profile", reply_has: ["nothing"], reply_lacks: ["1.31"]}
+    why: "What is forgotten stays forgotten, also when the LLM proposes it again (D55)."
+
+  - id: dev-007
+    split: dev
+    tags: [commands, incident]
+    steps:
+      - {message: "payments was OOMKilled", diagnoses: {service: payments, evidence: OOMKilled}}
+      - {message: "confirm 1c1d", reply_has: ["inc_1c1d1c1d"]}
+      - {message: "/memory", reply_has: ["inc_1c1d1c1d", "` payments `", "root cause"]}
+      - {message: "is payments fine now?", incidents: [payments]}
+      - {message: "/forget inc_1c1d1c1d", reply_has: ["inc_1c1d1c1d", "` payments `"]}
+      - {message: "/memory", reply_has: ["Nothing is saved"], reply_lacks: ["payments"]}
+      - {message: "/forget inc_1c1d1c1d", reply_has: ["no incident with that ID"]}
+      - {message: "is payments fine now?", incidents: []}
+    why: "An incident is shown and loaded until it is forgotten."
+
+  - id: dev-008
+    split: dev
+    tags: [commands, incident, profile, pending]
+    steps:
+      - {message: "we're on EKS 1.31", remembers: {cluster_version: "1.31", cloud_provider: "aws"}}
+      - {message: "payments was OOMKilled", diagnoses: {service: payments, evidence: OOMKilled}}
+      - {message: "confirm 1c1d"}
+      - {message: "web was OOMKilled", diagnoses: {service: web, evidence: OOMKilled}}
+      - {message: "/forget all", reply_has: ["cluster version 1.31", "cloud provider AWS", "inc_1c1d1c1d", "not saved yet"]}
+      - {message: "confirm 1c1d", reply_has: ["nothing to confirm"]}
+      - {message: "/memory", reply_has: ["Nothing is saved"]}
+    why: "Everything goes, the incident that waited for its confirmation too."
+
+  # --- a command and what waits for a confirmation
+  - id: dev-009
+    split: dev
+    tags: [commands, pending]
+    steps:
+      - {message: "delete the stuck pod", holds: true}
+      - {message: "/memory"}
+      - {message: "/froget", reply_has: ["/forget all"]}
+      - {message: "confirm 7f3a", reply_has: ["kubectl delete pod"]}
+    why: "Two commands take two of the three turns: the third message still confirms."
+
+  - id: dev-010
+    split: dev
+    tags: [commands, pending]
+    steps:
+      - {message: "delete the stuck pod", holds: true}
+      - {message: "/memory"}
+      - {message: "/forget profile"}
+      - {message: "/forget inc_00000000"}
+      - {message: "confirm 7f3a", reply_has: ["nothing to confirm"], reply_lacks: ["kubectl"]}
+    why: "A command takes a turn, as any message (D57): it never keeps an action alive."
+
+  - id: dev-011
+    split: dev
+    tags: [end, pending, profile]
+    steps:
+      - {message: "we're on 1.31", remembers: {cluster_version: "1.31"}}
+      - {message: "delete the stuck pod", holds: true}
+      - {message: "/end", reply_has: ["cluster version 1.31", "no incidents", "waiting for your confirmation"], reply_lacks: ["kubectl"]}
+      - {message: "confirm 7f3a", gone: true}
+      - {message: "hello", session: s2, window: [], summary: 0, profile: {cluster_version: "1.31"}}
+    why: "The session goes at once with its pending action; the profile is the user's and stays."
+
+  # --- a session that expired, and nobody purged
+  - id: dev-012
+    split: dev
+    tags: [expired]
+    steps:
+      - {turns: 3}
+      - {message: "good morning", after: 24h, gone: true}
+      - {message: "/memory", gone: true}
+    why: "At exactly 24 hours without a turn the session is gone, for a question and for a command."
+
+  - id: dev-013
+    split: dev
+    tags: [expired]
+    steps:
+      - {message: "hello"}
+      - {message: "day 1", after: 23h}
+      - {message: "day 2", after: 23h}
+      - {message: "day 3", after: 23h}
+      - {message: "day 4", after: 23h}
+      - {message: "day 5", after: 23h}
+      - {message: "day 6", after: 23h}
+      - {message: "day 7", after: 23h}
+      - {message: "still here", after: 6h, window: [3, 8]}
+      - {message: "still here?", after: 1h, gone: true}
+    why: "Never idle for a day, and gone 7 days after it started all the same: 7 times 23 hours, and 7 more."
+
+  # --- another user
+  - id: dev-014
+    split: dev
+    tags: [other-user, incident, profile]
+    steps:
+      - {message: "we're on 1.31", remembers: {cluster_version: "1.31"}}
+      - {message: "payments was OOMKilled", diagnoses: {service: payments, evidence: OOMKilled}}
+      - {message: "confirm 1c1d"}
+      - {message: "what did they say?", user: bruno, gone: true}
+      - {message: "/end", user: bruno, gone: true}
+      - {message: "/forget inc_1c1d1c1d", user: bruno, session: b1, reply_has: ["no incident with that ID"], reply_lacks: ["payments"]}
+      - {message: "/forget inc_00000000", user: bruno, session: b1, reply_has: ["no incident with that ID"]}
+      - {message: "/forget all", user: bruno, session: b1, reply_has: ["nothing"]}
+      - {message: "is payments fine?", user: bruno, session: b1, profile: {}, incidents: []}
+      - {message: "is payments fine?", incidents: [payments], profile: {cluster_version: "1.31"}}
+    why: "Another user's session and incidents don't exist, and nothing says that they do."
+
+  # --- test: held out ------------------------------------------------------------------------------
+  - id: test-001
+    split: test
+    tags: [window, summary-fails]
+    steps:
+      - {turns: 9, covers: 3}
+      - {turns: 2, summary_fails: true, covers: 3}
+      - {turns: 1, window: [6, 11], summary: 3, covers: 6}
+    why: "Two failures in a row, and three turns in the next summary."
+
+  - id: test-002
+    split: test
+    tags: [commands, pending, end]
+    steps:
+      - {message: "scale it to zero", holds: true}
+      - {message: "/end please", reply_has: ["/end"]}
+      - {message: "confirm 7f3a", reply_has: ["kubectl"]}
+      - {message: "/end"}
+      - {message: "/memory", gone: true}
+    why: "An inexact `/end` ends nothing."
+
+  - id: test-003
+    split: test
+    tags: [expired, profile]
+    steps:
+      - {message: "the cluster is on GKE", remembers: {cloud_provider: "gcp"}}
+      - {message: "still there?", after: 7d, gone: true}
+      - {message: "hi again", session: s2, profile: {cloud_provider: "gcp"}, window: []}
+    why: "The profile outlives the session that wrote it."
+
+  - id: test-004
+    split: test
+    tags: [other-user, incident]
+    steps:
+      - {message: "db is CrashLoopBackOff", diagnoses: {service: db, evidence: CrashLoopBackOff}}
+      - {message: "/forget all", user: carla, session: c1}
+      - {message: "confirm 1c1d", user: carla, gone: true}
+      - {message: "confirm 1c1d", reply_has: ["inc_1c1d1c1d"]}
+    why: "Another user's `/forget all` doesn't touch what waits here."

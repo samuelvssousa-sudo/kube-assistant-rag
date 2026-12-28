@@ -37,4 +37,9 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
     ),
     # 2: the last turn whose messages no longer count for the profile, after `/forget profile` (D55).
     ("ALTER TABLE session_state ADD COLUMN profile_forgotten_turn INTEGER NOT NULL DEFAULT 0",),
+    # 3: the last turn that the summary covers (D61). A summary from before doesn't say: it is made again.
+    (
+        "ALTER TABLE session_state ADD COLUMN summary_through_turn INTEGER NOT NULL DEFAULT 0",
+        "UPDATE session_state SET summary = NULL",
+    ),
 )

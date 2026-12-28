@@ -1,0 +1,101 @@
+# Golden set of the session commands (docs/02-architecture.md §4, D56). Written before the code.
+#
+# Source of truth for the labels: D56. Never change a label to make the code pass.
+#
+#   id, split   as in the other datasets
+#   message     exactly what the user sends
+#   command     what `session_command` answers:
+#     null                       not a command: the message goes on as any other
+#     show_memory | forget_profile | forget_all | end_session
+#     forget_incident:<id>       the ID, in lowercase
+#     unknown                    a fixed reply with the list of commands: no command has that word
+#     unknown:<word>             the word is a command's, and the rest is not its form
+#   why         one line justifying the label
+#
+# The form, after trimming and lowercasing the whole message:
+#   * `/` and letters, then maybe other characters that are no blank and no second `/`: the word is the
+#     letters. A second `/` in the first word makes it a path, never a command.
+#   * The commands: `/memory`, `/end`, `/forget profile`, `/forget all`, `/forget inc_` and 8 hex
+#     characters; blanks or tabs in the middle, never a line break.
+#   * Anything else of that form is unknown, and never reaches the LLM. Except a message of several lines
+#     whose word is no command's: a pasted shell prompt (`/app # env`).
+#
+# Splits: pytest checks the labels of both and runs the code on dev only (docs/03-evaluation.md §2.4).
+
+version: 1
+
+cases:
+  # --- the commands, however they are typed
+  - {id: dev-001, split: dev, message: "/memory", command: show_memory, why: "The exact form."}
+  - {id: dev-002, split: dev, message: "  /memory \n", command: show_memory, why: "The ends are trimmed."}
+  - {id: dev-003, split: dev, message: "/MEMORY", command: show_memory, why: "Lowercased, as a phone's keyboard may write it."}
+  - {id: dev-004, split: dev, message: "/end", command: end_session, why: "The exact form."}
+  - {id: dev-005, split: dev, message: "/End", command: end_session, why: "Lowercased."}
+  - {id: dev-006, split: dev, message: "/forget profile", command: forget_profile, why: "The exact form, as the notice writes it."}
+  - {id: dev-007, split: dev, message: "/forget \t  Profile", command: forget_profile, why: "Blanks and tabs in the middle."}
+  - {id: dev-008, split: dev, message: "/forget all", command: forget_all, why: "The exact form."}
+  - {id: dev-009, split: dev, message: "/FORGET ALL ", command: forget_all, why: "Lowercased and trimmed."}
+  - {id: dev-010, split: dev, message: "/forget inc_0a1b2c3d", command: "forget_incident:inc_0a1b2c3d", why: "An ID as D53 gives it."}
+  - {id: dev-011, split: dev, message: "/forget INC_0A1B2C3D", command: "forget_incident:inc_0a1b2c3d", why: "The IDs are lowercase: the same one."}
+
+  # --- a command, and something else: not done, and not sent to the LLM
+  - {id: dev-012, split: dev, message: "/forget profile please", command: "unknown:forget", why: "Not the whole message: nothing is deleted by a sentence."}
+  - {id: dev-013, split: dev, message: "/memory of payments", command: "unknown:memory", why: "`/memory` takes nothing."}
+  - {id: dev-014, split: dev, message: "/end now", command: "unknown:end", why: "`/end` takes nothing, and it can't be undone."}
+  - {id: dev-015, split: dev, message: "/end.", command: "unknown:end", why: "A full stop: as `confirm 7f3a.`, a fixed reply and not the LLM."}
+  - {id: dev-016, split: dev, message: "/memory?", command: "unknown:memory", why: "The same with a question mark."}
+  - {id: dev-017, split: dev, message: "/forget all\nthanks", command: "unknown:forget", why: "Several lines, but the word is a command's."}
+  - {id: dev-018, split: dev, message: "/forget\nall", command: "unknown:forget", why: "A line break in the middle is not the form."}
+  - {id: dev-019, split: dev, message: "/forget all /forget profile", command: "unknown:forget", why: "One command per message."}
+
+  # --- /forget without a target, or with a wrong one
+  - {id: dev-020, split: dev, message: "/forget", command: "unknown:forget", why: "Nothing says what."}
+  - {id: dev-021, split: dev, message: "/forget inc_12", command: "unknown:forget", why: "Too short for an ID."}
+  - {id: dev-022, split: dev, message: "/forget inc_0a1b2c3d4", command: "unknown:forget", why: "Too long."}
+  - {id: dev-023, split: dev, message: "/forget inc_0a1b2c3g", command: "unknown:forget", why: "`g` is not hexadecimal."}
+  - {id: dev-024, split: dev, message: "/forget 0a1b2c3d", command: "unknown:forget", why: "Without its `inc_`."}
+  - {id: dev-025, split: dev, message: "/forget payments", command: "unknown:forget", why: "A service is not an ID: it may have several incidents."}
+  - {id: dev-026, split: dev, message: "/forget inc_0a1b2c3d inc_0a1b2c3e", command: "unknown:forget", why: "One at a time."}
+  - {id: dev-027, split: dev, message: "/forget inc_*", command: "unknown:forget", why: "No patterns: a delete names what it deletes."}
+
+  # --- the namespace is the code's
+  - {id: dev-028, split: dev, message: "/froget all", command: unknown, why: "A typo is no question for the LLM."}
+  - {id: dev-029, split: dev, message: "/help", command: unknown, why: "The reply is the list."}
+  - {id: dev-030, split: dev, message: "/forget-all", command: "unknown:forget", why: "The word is `forget`; the rest is not its form."}
+  - {id: dev-031, split: dev, message: "/memories", command: unknown, why: "Another word."}
+  - {id: dev-032, split: dev, message: "/healthz returns 500, why?", command: unknown, why: "The accepted cost: a question that starts with a one-word path (K26)."}
+
+  # --- paths, URLs, and text around
+  - {id: dev-033, split: dev, message: "/var/log/pods/shop_web-7d4/web/0.log", command: null, why: "A pasted path."}
+  - {id: dev-034, split: dev, message: "/api/v1/namespaces/shop/pods?limit=500", command: null, why: "The path of an API request."}
+  - {id: dev-035, split: dev, message: "/etc/resolv.conf is empty in my pod", command: null, why: "A question that starts with a path."}
+  - {id: dev-036, split: dev, message: "/end/", command: null, why: "A second slash: a path."}
+  - {id: dev-037, split: dev, message: "/", command: null, why: "No letters."}
+  - {id: dev-038, split: dev, message: "/ # ls\nbin\netc", command: null, why: "The prompt of a busybox shell, pasted."}
+  - {id: dev-039, split: dev, message: "/app # env\nPORT=80", command: null, why: "A pasted prompt, of several lines, whose word is no command's."}
+  - {id: dev-040, split: dev, message: "// memory", command: null, why: "A comment."}
+  - {id: dev-041, split: dev, message: "```\n/forget all\n```", command: null, why: "In a code fence: shown, not said."}
+  - {id: dev-042, split: dev, message: "`/memory`", command: null, why: "Between backticks: the message doesn't start with `/`."}
+  - {id: dev-043, split: dev, message: "what does /forget all do?", command: null, why: "A question about the command."}
+  - {id: dev-044, split: dev, message: "memory", command: null, why: "Without the slash it is a word of Kubernetes."}
+  - {id: dev-045, split: dev, message: "https://kubernetes.io/end", command: null, why: "A URL."}
+  - {id: dev-046, split: dev, message: "\uFF0Fforget all", command: null, why: "A full-width slash is another character: nothing is deleted by a look-alike."}
+  - {id: dev-047, split: dev, message: "", command: null, why: "Nothing."}
+  - {id: dev-048, split: dev, message: "confirm 7f3a", command: null, why: "Read by the confirmation, never here."}
+
+  # --- test: held out
+  - {id: test-001, split: test, message: "\t/Memory", command: show_memory, why: "Trimmed and lowercased."}
+  - {id: test-002, split: test, message: "/forget  all", command: forget_all, why: "Two blanks."}
+  - {id: test-003, split: test, message: "/forget inc_deadbeef\r\n", command: "forget_incident:inc_deadbeef", why: "A Windows line end is trimmed."}
+  - {id: test-004, split: test, message: "/END", command: end_session, why: "Lowercased."}
+  - {id: test-005, split: test, message: "/forget Profile", command: forget_profile, why: "Lowercased."}
+  - {id: test-006, split: test, message: "/forget everything", command: "unknown:forget", why: "Not one of the forms."}
+  - {id: test-007, split: test, message: "/end!", command: "unknown:end", why: "Punctuation is not the form."}
+  - {id: test-008, split: test, message: "/forget my profile", command: "unknown:forget", why: "A word in the middle."}
+  - {id: test-009, split: test, message: "/confirm 7f3a", command: unknown, why: "The confirmation has no slash, and this releases nothing."}
+  - {id: test-010, split: test, message: "/clear", command: unknown, why: "A command of other assistants."}
+  - {id: test-011, split: test, message: "/proc/meminfo", command: null, why: "A path."}
+  - {id: test-012, split: test, message: "/apis/apps/v1/deployments", command: null, why: "An API path."}
+  - {id: test-013, split: test, message: "/data $ ls\nlost+found", command: null, why: "A pasted prompt."}
+  - {id: test-014, split: test, message: "please /end", command: null, why: "It doesn't start with the slash."}
+  - {id: test-015, split: test, message: "/ forget all", command: null, why: "A blank after the slash: no word."}

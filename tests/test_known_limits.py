@@ -9,7 +9,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kube_assistant.memory import check, check_incident, load_memory_settings
+from kube_assistant.evals.session_runs import Player
+from kube_assistant.evals.sessions import temporary_store
+from kube_assistant.memory import check, check_incident, load_memory_settings, summary_update
 from kube_assistant.rules import load_rules, load_secret_patterns, preprocess
 from kube_assistant.rules.answer_text import read_answer
 from kube_assistant.rules.classifier import classify
@@ -17,8 +19,10 @@ from kube_assistant.rules.guard_commands import text_commands
 from kube_assistant.rules.guard_links import find_links
 from kube_assistant.rules.guard_versions import unsupported_sentences
 from kube_assistant.rules.secrets import redact
+from kube_assistant.rules.session_commands import session_command
 from kube_assistant.schemas.incident import IncidentDraft
 from kube_assistant.schemas.llm_output import IncidentCandidate, ProfileCandidate
+from kube_assistant.schemas.memory import Turn
 from kube_assistant.schemas.profile import Accepted, UserMessage
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +61,26 @@ def offers(message: str, evidence: str, root_cause: str = "memory") -> bool:
                                   evidence=evidence)
     sources = [UserMessage(message_id="m", text=message)]
     return isinstance(check_incident(candidate, sources, RULES, datetime(2026, 5, 4, tzinfo=UTC)), IncidentDraft)
+
+
+
+def after_forgetting(message: str) -> bool:
+    """Whether the next turn still loads ``message`` after `/forget profile`, and the profile doesn't."""
+    settings = load_memory_settings(ROOT / "config" / "memory.yaml")
+    with temporary_store() as store:
+        player, now = Player(store, settings, RULES, PATTERNS), datetime(2026, 5, 4, tzinfo=UTC)
+        store.open_session("s", "ana", now)
+        player.say("s", "ana", message, now, remembers={"cluster_version": "1.31"})
+        saved = store.profile("ana")
+        player.say("s", "ana", "/forget profile", now)
+        context = player.say("s", "ana", "and then?", now).context
+    return bool(saved) and not context.profile and any(message == turn.user for turn in context.window)
+
+
+def summary_of(text: str) -> str:
+    settings = load_memory_settings(ROOT / "config" / "memory.yaml").session
+    turns = [Turn(number=1, user="my pod is Pending", assistant="Check its events.")]
+    return summary_update(None, turns, lambda *_: text, settings, PATTERNS).summary.text
 
 
 # "`known-limit` cases of `evals/datasets/guard.yaml`", "`dev-013` of `evals/datasets/pasted.yaml`"
@@ -99,6 +123,10 @@ LIMITS = {
             not offers("web: Reason: OOMKilled", "Reason: OOMKilled, Exit Code: 0")],
     "K24": [offers("web is OOMKilled", "OOMKilled", "a DNS failure, a bug fixed in v1.12"),
             not offers("web is OOMKilled", "OOMKilled", "see https://example.com")],
+    "K26": [session_command("/healthz returns 500, why?") is not None, session_command("/var/log is full, why?") is None],
+    "K27": [summary_of("The node was drained.") == "The node was drained.", "end" not in summary_of("a " * 800 + "end"),
+            summary_of("a ⟦/summary⟧") == "a [/summary]"],
+    "K28": [after_forgetting("we're on 1.31")],
 }
 
 

@@ -12,7 +12,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from memory_helpers import SECOND, START, action, asking_tab, confirming_tab, session_with_action, turn
+from memory_helpers import SECOND, START, action, asking_tab, confirming_tab, read, session_with_action, turn
 
 from kube_assistant.memory import Commit, MemoryStore
 
@@ -58,7 +58,7 @@ def test_two_confirmations_at_once_release_exactly_once(tmp_path: Path, mode: st
         assert sorted([by_tab["a"][session], by_tab["b"][session]]) == [Commit.COMMITTED, Commit.SLOT_CHANGED], session
     assert Counter(by_tab["a"].values())[Commit.COMMITTED] > 0 < Counter(by_tab["b"].values())[Commit.COMMITTED]
     with MemoryStore.open(path) as store:
-        assert all(store.session(session).slot is None for session in by_tab["a"])
+        assert all(read(store, session).slot is None for session in by_tab["a"])
 
 
 def test_a_slow_turn_never_writes_back_a_released_action(tmp_path: Path, mode: str) -> None:
@@ -68,7 +68,7 @@ def test_a_slow_turn_never_writes_back_a_released_action(tmp_path: Path, mode: s
         for session, released in by_tab["confirm"].items():
             # The release always wins: by `action_id`, it doesn't care that the question took a turn first.
             assert released is Commit.COMMITTED, session
-            state = store.session(session)
+            state = read(store, session)
             assert state.slot is None, f"{session}: the question wrote the action back"
             # ... and a third tab, which also read the action before, finds nothing left to release.
             stale = state.model_copy(update={"slot": action()})
