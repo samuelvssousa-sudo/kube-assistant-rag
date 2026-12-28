@@ -32,15 +32,13 @@ DECISION_ROWS = re.compile(r"^\| \*\*D(\d+)\*\* \|", re.MULTILINE)
 
 # Written about before they exist, or not in git. Each leaves the list when it stops being true.
 PLANNED = {
-    "config/settings.yaml": "comes with llm/",
     "evals/reports/*.md": "comes with the eval runner",
     "evals/reports/ablation.md": "v0.5",
     "evals/reports/v0.1.md": "v0.1",
     "evals/test_runs.jsonl": "the first test run writes it",
-    "evals/guard_test_runs.jsonl": "the first test run writes it",
 }
 NOT_IN_GIT = {"data/experiments/", "data/index/", "data/snapshot/files/"}
-PACKAGES = ("rules", "schemas", "evals", "ingestion", "retrieval", "memory")          # `rules/x.py` is short for src/kube_assistant/...
+PACKAGES = ("rules", "schemas", "evals", "ingestion", "retrieval", "memory", "llm")          # `rules/x.py` is short for src/kube_assistant/...
 
 
 # --- 1. decisions ------------------------------------------------------------------------------------
@@ -70,7 +68,7 @@ def test_a_wrong_decision_is_found(architecture: str, text: str) -> None:
 
 # --- 2. paths ----------------------------------------------------------------------------------------
 
-_PATH = re.compile(r"`((?:src|rules|memory|schemas|config|evals|data|scripts|tests|docs|ingestion|retrieval)/[\w./*-]+)`")
+_PATH = re.compile(r"`((?:src|rules|memory|schemas|config|evals|data|scripts|tests|docs|ingestion|retrieval|llm|prompts)/[\w./*-]+)`")
 
 
 def _exists(path: str) -> bool:

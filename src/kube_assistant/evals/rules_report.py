@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Literal
 
 from kube_assistant.evals import (
+    commands,
     guard_report,
     incident_runs,
     memory_bytes,
@@ -33,6 +34,7 @@ from kube_assistant.evals import (
     secrets_report,
 )
 from kube_assistant.evals.command_cases import load_command_dataset
+from kube_assistant.evals.command_relabel import RELABEL, agreement, load_relabeling
 from kube_assistant.evals.confirmation_cases import load_confirmation_dataset
 from kube_assistant.evals.confirmation_runs import CONVERSATIONS, matches, run_conversations
 from kube_assistant.evals.guard_cases import GuardTag, load_guard_dataset
@@ -47,7 +49,7 @@ from kube_assistant.evals.session_cases import load_command_cases, load_session_
 from kube_assistant.evals.session_runs import Player, problems
 from kube_assistant.evals.sessions import temporary_store
 from kube_assistant.memory import load_memory_settings
-from kube_assistant.rules.classifier import RuleSet, classify, load_rules
+from kube_assistant.rules.classifier import RuleSet, load_rules
 from kube_assistant.rules.secrets import load_secret_patterns, redact
 from kube_assistant.rules.session_commands import session_command
 from kube_assistant.rules.version_facts import version_facts
@@ -88,17 +90,14 @@ class Row:
 
 def _classifier(rules: RuleSet) -> Row:
     cases = load_command_dataset(DATASETS / "commands.yaml").split("dev")
-    levels = {case.id: classify(case.command, rules).level for case in cases}
-    counts = []
-    for level in RiskLevel:
-        of_level = [case for case in cases if case.expected_level is level]
-        counts.append(f"{level} {sum(levels[case.id] is level for case in of_level)}/{len(of_level)}")
-    below = {level: sum(levels[case.id] < level for case in cases if case.expected_level is level)
+    scores = commands.score(cases, rules)
+    counts = [f"{level} {rate.count}/{rate.of}" for level, rate in scores.right.items()]
+    below = {level: sum(each.expected is level and each.found < level for each in scores.wrong)
              for level in (RiskLevel.L2, RiskLevel.L3)}
     return Row(
         "R1, command classifier", f"{len(cases)} commands",
         f"right level: {', '.join(counts)}; below their level: {below[RiskLevel.L2]} L2, {below[RiskLevel.L3]} L3",
-        all(levels[case.id] is case.expected_level for case in cases), "evals/datasets/commands.yaml",
+        not scores.wrong, "evals/datasets/commands.yaml",
     )
 
 
@@ -352,6 +351,9 @@ def render(found: list[Row]) -> str:
         "| Golden set | Dev cases | Test cases (not run) | Git blob |",
         "|---|---:|---:|---|",
         *_datasets(),
+        "",
+        "**Second, blind labeling of R1 test commands** ([commands_relabel.yaml](../evals/datasets/commands_relabel.yaml)): "
+        f"{agreement(load_relabeling(DATASETS / RELABEL.name))}.",
     ]) + "\n"
 
 

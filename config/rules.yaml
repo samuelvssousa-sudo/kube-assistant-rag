@@ -6,7 +6,7 @@ default_level: L2                  # unknown verb or unparseable command (R1 rul
 verbs:
   L0: [get, describe, logs, top, events, explain, diff, "rollout status", "rollout history", "auth can-i",
        version, api-resources, cluster-info]
-  L1: [apply, replace, patch, edit, "set image", scale, label, annotate, "rollout restart", "rollout undo", exec]
+  L1: [apply, create, replace, patch, edit, "set image", scale, label, annotate, "rollout restart", "rollout undo", exec]
   L2: [delete]                     # `replace --force` is L2 through the flag rule (rule 2)
   L3: [drain, cordon, uncordon, taint]
 targets:                           # rule 1: raise by resource type, only for verbs at L1 or above

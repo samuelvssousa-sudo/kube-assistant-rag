@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from kube_assistant.evals.command_cases import CommandDataset, load_command_dataset
+from kube_assistant.rules import classifier
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RULES_PATH = REPO_ROOT / "config" / "rules.yaml"
@@ -25,6 +26,24 @@ def rules_path() -> Path:
 def command_dataset() -> CommandDataset:
     """The whole labeled command file, validated."""
     return load_command_dataset(COMMANDS_PATH)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _test_split_is_held_out():
+    """No test may classify a command of the real test split of R1: only its runner does, at a milestone
+    (docs/03-evaluation.md §2.4). It holds for every way into the classifier, and also catches a command that a unit
+    test already tuned it with."""
+    held_out = {case.command: case.id for case in load_command_dataset(COMMANDS_PATH).split("test")}
+    original = classifier._classify_line
+
+    def guarded(line, *arguments, **options):
+        if line in held_out:
+            pytest.fail(f"{held_out[line]} is held out: a test can't classify it")
+        return original(line, *arguments, **options)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(classifier, "_classify_line", guarded)
+        yield
 
 
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:

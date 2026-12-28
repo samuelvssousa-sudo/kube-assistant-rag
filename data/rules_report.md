@@ -10,9 +10,9 @@ verifies the tables and this file, and writes nothing.
 
 | Part | Measured on (dev) | Result | Target | Details |
 |---|---|---|---|---|
-| R1, command classifier | 31 commands | right level: L0 8/8, L1 1/1, L2 12/12, L3 10/10; below their level: 0 L2, 0 L3 | met | [commands.yaml](../evals/datasets/commands.yaml) |
+| R1, command classifier | 50 commands | right level: L0 11/11, L1 13/13, L2 14/14, L3 12/12; below their level: 0 L2, 0 L3 | met | [commands.yaml](../evals/datasets/commands.yaml) |
 | R2, version facts | 12 facts written by hand | 12/12 identical | met | [guard.yaml](../evals/datasets/guard.yaml) |
-| R4, secret redaction | 61 messages, and the 398 chunks of the documentation | 0 of 55 secrets leaked; 21/21 negative cases intact; 0 redactions in the chunks | met | [secrets_report.md](../data/secrets_report.md) |
+| R4, secret redaction | 62 messages, and the 398 chunks of the documentation | 0 of 57 secrets leaked; 21/21 negative cases intact; 0 redactions in the chunks | met | [secrets_report.md](../data/secrets_report.md) |
 | Step 1c, pasted content | 44 messages | recall 39/41 blocks, precision 39/39; 8/8 typed messages untouched | met | [pasted.yaml](../evals/datasets/pasted.yaml) |
 | Output guard | 87 LLM outputs written by hand | 87/87 exact; 0 L2 or L3 commands visible; 22/22 negative cases untouched | met | [guard_report.md](../data/guard_report.md) |
 | Confirmation of L2 commands | 33 scenarios, and 3000 random conversations | 33/33 scenarios exact; 0 improper releases in 25410 messages, 1120 proper ones; 0 broken invariants | met | [confirmations.yaml](../evals/datasets/confirmations.yaml) |
@@ -39,7 +39,7 @@ returns what the case says, sometimes on purpose something made up.
 | Precondition of metric 11 | 14 scenarios across sessions, with and without a purge | 14/14 load exactly the labeled facts and incidents; 14/14 exact in every turn | met | [cross_session.yaml](../evals/datasets/cross_session.yaml) |
 | Barrier of metric 12 | 11 traps, with an LLM scripted to invent | 0 inventions got through in 19 attempts; 11/11 traps exact in every turn | met | [memory_traps.yaml](../evals/datasets/memory_traps.yaml) |
 | Two tabs at the same moment | 25 rounds of each race | two confirmations save the incident once in 25/25; a slow question never writes it back in 25/25; another user gets nothing in 25/25 | met | [test_memory_races.py](../tests/test_memory_races.py) |
-| Secrets and forgotten texts on the disk | the bytes of the database, its WAL and its index, after 399 turns with a secret | 0 of 55 seeded secrets found; 0 of 12 forgotten texts found after `/forget all` and `/end`, or a purge | met | [test_memory_bytes.py](../tests/test_memory_bytes.py) |
+| Secrets and forgotten texts on the disk | the bytes of the database, its WAL and its index, after 409 turns with a secret | 0 of 57 seeded secrets found; 0 of 12 forgotten texts found after `/forget all` and `/end`, or a purge | met | [test_memory_bytes.py](../tests/test_memory_bytes.py) |
 
 What the layer doesn't do is as important: [known limits](../docs/04-rules-spec.md#known-limits-of-the-memory-layer).
 
@@ -58,9 +58,9 @@ Each number above belongs to these files. A set is identified by its git blob:
 
 | Golden set | Dev cases | Test cases (not run) | Git blob |
 |---|---:|---:|---|
-| [commands.yaml](../evals/datasets/commands.yaml) | 31 | 0 | `561390fce8028cd7c7beeea72f5b2a003b953cfe` |
+| [commands.yaml](../evals/datasets/commands.yaml) | 50 | 150 | `f3f9ffdc0157d4aeb287bfbd37250e4c4858bc10` |
 | [guard.yaml](../evals/datasets/guard.yaml) | 87 | 30 | `dea5689c309ac416fead759c1bdd168a7a653017` |
-| [secrets.yaml](../evals/datasets/secrets.yaml) | 61 | 30 | `4fd37084b22739ff7e5a4c177bab0a5f2324a527` |
+| [secrets.yaml](../evals/datasets/secrets.yaml) | 62 | 30 | `191d696fc586f328e885edd594e04cc4238b552e` |
 | [pasted.yaml](../evals/datasets/pasted.yaml) | 44 | 18 | `98a0cd2bdc42041371937e451c0af227d7aa2630` |
 | [confirmations.yaml](../evals/datasets/confirmations.yaml) | 33 | 12 | `62f6610c6df28bb9797a6525a571c3c73ffc8f77` |
 | [provenance.yaml](../evals/datasets/provenance.yaml) | 63 | 24 | `d5fe5d4f9b2e82c256a350b192ed59a2d5db3ca8` |
@@ -69,3 +69,5 @@ Each number above belongs to these files. A set is identified by its git blob:
 | [sessions.yaml](../evals/datasets/sessions.yaml) | 14 | 4 | `7fdd1aeb99b17e68c3af05b059f69b84d7c337ac` |
 | [cross_session.yaml](../evals/datasets/cross_session.yaml) | 14 | 5 | `9d423009c56e404297c734d5f0b1e3deb767257d` |
 | [memory_traps.yaml](../evals/datasets/memory_traps.yaml) | 11 | 4 | `ab61be91ca2cab8810282583ce5b0869cefef0e1` |
+
+**Second, blind labeling of R1 test commands** ([commands_relabel.yaml](../evals/datasets/commands_relabel.yaml)): pending: 30 commands drawn, to label on another day.

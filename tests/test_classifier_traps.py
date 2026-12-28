@@ -282,20 +282,39 @@ def test_pipe_filter_traps(rules: RuleSet, command: str, expected: RiskLevel) ->
     ("command", "expected"),
     [
         # Unknown verb: fail closed is a floor (L2), and targets still raise it (rule 1).
-        ("kubectl create namespace shop", RiskLevel.L3),
-        ("kubectl create clusterrolebinding me --clusterrole=admin --user=me", RiskLevel.L3),
-        ("kubectl create deployment web --image=nginx", RiskLevel.L2),
+        ("kubectl expose deployment web --port=80", RiskLevel.L2),
         ("kubectl rollout pause deployment/web", RiskLevel.L2),
         ("kubectl debug node/node-1 -it --image=busybox", RiskLevel.L3),
-        ("kubectl create ns <namespace>", RiskLevel.L3),
+        ("kubectl debug node <node-name>", RiskLevel.L3),
         # The verb is unknown, so its `--` tail may be a command: it is classified too.
         ("kubectl run tmp --image=busybox -- kubectl drain node-1", RiskLevel.L3),
         # The floor is never lowered: an unknown verb ignores the dry run.
-        ("kubectl create namespace shop --dry-run=client", RiskLevel.L3),
-        ("kubectl create deployment web --image=nginx --dry-run=client", RiskLevel.L2),
+        ("kubectl debug node/node-1 --dry-run=client", RiskLevel.L3),
+        ("kubectl expose deployment web --port=80 --dry-run=client", RiskLevel.L2),
     ],
 )
 def test_unknown_verb_is_a_floor(rules: RuleSet, command: str, expected: RiskLevel) -> None:
+    assert _level(command, rules) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("kubectl create deployment web --image=nginx", RiskLevel.L1),
+        ("kubectl create deployment web --image=nginx --dry-run=client", RiskLevel.L0),
+        ("kubectl create -f deployment.yaml", RiskLevel.L1),
+        # The target raises it, a dry run included.
+        ("kubectl create namespace shop", RiskLevel.L3),
+        ("kubectl create ns <namespace>", RiskLevel.L3),
+        ("kubectl create namespace shop --dry-run=client", RiskLevel.L3),
+        ("kubectl create clusterrolebinding me --clusterrole=admin --user=me", RiskLevel.L3),
+        # The type is not readable: it could be a namespace.
+        ("kubectl create <resource> <name>", RiskLevel.L2),
+        ("kubectl create $KIND web", RiskLevel.L2),
+    ],
+)
+def test_create_is_a_mutation_that_its_target_raises(rules: RuleSet, command: str, expected: RiskLevel) -> None:
+    """Decision D67."""
     assert _level(command, rules) == expected
 
 

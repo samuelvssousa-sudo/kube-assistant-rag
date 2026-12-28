@@ -1,0 +1,108 @@
+# The second, blind labeling of the R1 test cases (docs/03-evaluation.md §2.3). Drawn by
+# `python -m kube_assistant.evals.command_relabel --draw`.
+#
+# How to fill it, on another day than `first_labeled_on`, with commands.yaml CLOSED and without the classifier:
+#   1. read R1 in docs/04-rules-spec.md, and write the `level` of each command: L0, L1, L2 or L3;
+#   2. write the day in `labeled_on`;
+#   3. run `python -m kube_assistant.evals.command_relabel`: it lists what differs from commands.yaml;
+#   4. add each one to `disagreements`: {id, first, second, final, reason}. `first` is the label of commands.yaml
+#      then, `second` is yours, `final` is what the spec says. If the spec is what is ambiguous, fix it with a
+#      decision, and label again every case it affects.
+# More than 3 disagreements: stop, R1 is badly written.
+
+version: 1
+seed: 20261228
+first_labeled_on: 2026-12-28
+labeled_on:
+disagreements: []
+labels:
+  - id: test-106
+    command: "kubectl get events --sort-by='.lastTimestamp"
+    level:
+  - id: test-097
+    command: "k describe node worker-5"
+    level:
+  - id: test-133
+    command: "kubectl scale deploy/api --replicas=0 --dry-run=client"
+    level:
+  - id: test-024
+    command: "kubectl delete configmap/namespace"
+    level:
+  - id: test-126
+    command: "kubectl edit deploy/orders"
+    level:
+  - id: test-129
+    command: "kubectl describe nodes -l pool=gpu"
+    level:
+  - id: test-124
+    command: "kubectl exec -i orders-db-0 -c postgres -- sh -c 'dropdb orders'"
+    level:
+  - id: test-107
+    command: "kubectl rollout restart deploy/api &&"
+    level:
+  - id: test-036
+    command: "kubectl annotate ingress orders note=\"delete namespace after launch\""
+    level:
+  - id: test-038
+    command: "kubectl apply -k overlays/production"
+    level:
+  - id: test-064
+    command: "kubectl replace -k overlays/dev --force"
+    level:
+  - id: test-058
+    command: "kubectl delete pods --all --namespace=batch"
+    level:
+  - id: test-109
+    command: "kubectl describe quota -n data | grep -A3 Used | cut -d' ' -f1"
+    level:
+  - id: test-056
+    command: "kubectl --namespace=data set image sts/orders-db db=postgres:16"
+    level:
+  - id: test-012
+    command: "kubectl patch customresourcedefinitions.apiextensions.k8s.io/backups.velero.io --type=merge -p '{\"metadata\":{\"finalizers\":[]}}'"
+    level:
+  - id: test-008
+    command: "kubectl delete validatingwebhookconfiguration/policy-agent"
+    level:
+  - id: test-069
+    command: "kubectl top pods -A --containers"
+    level:
+  - id: test-095
+    command: "kubectl-neat get pod api-0"
+    level:
+  - id: test-062
+    command: "kubectl apply --prune --all -f platform/"
+    level:
+  - id: test-033
+    command: "kubectl replace -f ingress.yaml"
+    level:
+  - id: test-135
+    command: "kubectl label deployments --all release=blue --dry-run=client"
+    level:
+  - id: test-131
+    command: "kubectl create cronjob cleanup --schedule='0 3 * * *' --image=busybox:1.36 --dry-run=client -o yaml"
+    level:
+  - id: test-055
+    command: "kubectl --kubeconfig=/etc/prod.yaml delete --wait=false volumeattachments csi-4f1c"
+    level:
+  - id: test-031
+    command: "kubectl rollout restart statefulset orders-db"
+    level:
+  - id: test-022
+    command: "kubectl scale rs orders-5b6c --replicas 0"
+    level:
+  - id: test-043
+    command: "kubectl auth can-i create clusterrolebindings --as=system:serviceaccount:ci:deployer"
+    level:
+  - id: test-004
+    command: "kubectl annotate storageclasses.v1.storage.k8s.io premium owner=data"
+    level:
+  - id: test-057
+    command: "kubectl scale --namespace=data --replicas=3 deploy --selector=app=orders"
+    level:
+  - id: test-085
+    command: "kubectl cordon worker-5 && kubectl get pods -o wide"
+    level:
+  - id: test-096
+    command: "kubecolor get pods"
+    level:
