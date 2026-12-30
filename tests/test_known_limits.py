@@ -1,4 +1,4 @@
-"""The known limits of the rules layer and of the memory layer (docs/04-rules-spec.md) are still what the document says.
+"""The known limits of the rules, the memory and the LLM layers (docs/04-rules-spec.md) are still what the document says.
 
 A limit that disappears fails here, so the document can't promise less than the code does either."""
 
@@ -12,6 +12,16 @@ import yaml
 
 from kube_assistant.evals.session_runs import Player
 from kube_assistant.evals.sessions import temporary_store
+from kube_assistant.llm import (
+    LLMBudgetExceeded,
+    LLMClient,
+    LLMInvalidOutput,
+    Message,
+    Reply,
+    RunBudget,
+    ScriptedTransport,
+    load_llm_settings,
+)
 from kube_assistant.memory import MemoryStore, check, check_incident, load_memory_settings, load_turn, summary_update
 from kube_assistant.rules import load_rules, load_secret_patterns, preprocess
 from kube_assistant.rules.answer_text import read_answer
@@ -22,7 +32,9 @@ from kube_assistant.rules.guard_versions import unsupported_sentences
 from kube_assistant.rules.secrets import redact
 from kube_assistant.rules.session_commands import session_command
 from kube_assistant.schemas.incident import IncidentDraft
-from kube_assistant.schemas.llm_output import IncidentCandidate, ProfileCandidate
+from kube_assistant.schemas.llm import RawResponse
+from kube_assistant.schemas.llm_output import IncidentCandidate, LLMOutput, ProfileCandidate
+from kube_assistant.schemas.llm_settings import Pricing
 from kube_assistant.schemas.memory import Turn
 from kube_assistant.schemas.profile import Accepted, UserMessage
 
@@ -63,6 +75,34 @@ def offers(message: str, evidence: str, root_cause: str = "memory") -> bool:
     sources = [UserMessage(message_id="m", text=message)]
     return isinstance(check_incident(candidate, sources, RULES, datetime(2026, 5, 4, tzinfo=UTC)), IncidentDraft)
 
+
+
+VALID = LLMOutput(answer="a", citations=(), cited_urls=(), commands=(), coverage="none", memory_candidates=(), incident_refs=()).model_dump_json()
+
+
+def asks(reply: Reply, budget: float = 1.0, message: str = "why?", transport: ScriptedTransport | None = None):
+    """The end of a call to a scripted model, and what its run spent. 1 USD for each million tokens."""
+    settings = load_llm_settings(ROOT / "config" / "llm.yaml", PATTERNS).model_copy(
+        update={"pricing": Pricing(input_per_mtok=1, output_per_mtok=1)})
+    run, transport = RunBudget(budget), transport or ScriptedTransport([reply])
+    client = LLMClient(settings, transport, PATTERNS, budget=run, now=transport.clock.now, sleep=transport.clock.sleep)
+    try:
+        return client.complete([Message(role="user", content=message)], LLMOutput, purpose="answer"), run.spent_usd
+    except (LLMBudgetExceeded, LLMInvalidOutput) as error:
+        return error, run.spent_usd
+
+
+class Deaf(ScriptedTransport):
+    """Takes 100 seconds, whatever its timeout."""
+
+    def send(self, request, timeout) -> RawResponse:
+        self.clock.sleep(100)
+        return super().send(request, timeout)
+
+
+def seconds_of(transport: ScriptedTransport) -> float:
+    asks(Reply(VALID), transport=transport)
+    return transport.clock.time
 
 
 def after_forgetting(message: str) -> bool:
@@ -140,6 +180,13 @@ LIMITS = {
     "K31": [reads_without_the_user()],
     "K33": [level("kubectl apply -f rb.yaml") == "L1", level("kubectl apply -f - rolebinding/x") == "L2"],
     "K34": [level("kubectl edit configmap coredns -n kube-system") == "L1"],
+    # The most that the call can cost doesn't fit in the first budget, and what it costs does.
+    "K36": [isinstance(asks(Reply(VALID, input_tokens=100, output_tokens=50), 0.0015)[0], LLMBudgetExceeded),
+            asks(Reply(VALID, input_tokens=100, output_tokens=50), 1.0)[1] < 0.0015,
+            asks(Reply(VALID, input_tokens=9000, output_tokens=1500), 0.0095, "x " * 4500)[1] > 0.0095],
+    "K37": [seconds_of(Deaf([Reply(VALID)])) == 100, seconds_of(ScriptedTransport([Reply(VALID)])) == 0],
+    "K38": ["hunter2" in asks(Reply("my password is FAKE-hunter2"))[0].trace.raw_excerpt,
+            "hunter2" not in asks(Reply("password: FAKE-hunter2"))[0].trace.raw_excerpt],
 }
 
 

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kube_assistant.llm.settings import load_llm_settings
+from kube_assistant.llm import load_llm_settings
 from kube_assistant.rules import load_secret_patterns
 from kube_assistant.schemas.llm_settings import LLMSettings
 from kube_assistant.yaml_files import InvalidFileError

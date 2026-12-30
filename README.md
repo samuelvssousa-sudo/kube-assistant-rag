@@ -8,9 +8,10 @@ It only suggests commands; it never runs them or connects to a cluster.
 > retrieval and the rules layer (version facts, secret redaction, pasted content, output guard,
 > confirmation of L2 commands) work, and so does the memory layer (the profile, the incidents, the
 > conversation, and the commands `/memory`, `/forget` and `/end`). What v0.1 needs before the LLM is in
-> place too: a held-out set of commands for the classifier, not run yet, the settings of the LLM, and
-> the first drafts of the prompts. The LLM layer and the chat interface are not built yet, so the
-> assistant can't answer questions for now.
+> place too: a held-out set of commands for the classifier, not run yet, the first drafts of
+> the prompts, and the door to the LLM (`llm/`: retries, deadline, validation, cost), tested with a scripted
+> model. No provider is connected, and the turn and the chat interface are not built yet, so the assistant
+> can't answer questions for now.
 
 ## Development
 
