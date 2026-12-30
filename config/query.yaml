@@ -1,0 +1,9 @@
+# The search query of a turn (docs/02-architecture.md §3 step 3, D2, D85; orchestrator/query.py).
+#
+#   previous_turns    how many of the last turns add what the user wrote to the query. Never the replies
+#   recurrence_cues   words that, in the first message of a session, refer to the last incident: "It's happening again".
+#                     Whole words, in lowercase
+
+version: 1
+previous_turns: 2
+recurrence_cues: [again, same, still, back]

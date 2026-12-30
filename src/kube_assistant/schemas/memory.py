@@ -65,6 +65,10 @@ class TurnContext(StrictModel):
     def summary(self) -> Summary | None:
         return self.session.summary
 
+    @property
+    def cluster_version(self) -> str | None:
+        return next((fact.value for fact in self.profile if fact.key == "cluster_version"), None)
+
 
 class Commit(StrEnum):
     """What became of a turn's writes: all of them, or none (D42)."""

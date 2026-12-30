@@ -13,12 +13,12 @@ from kube_assistant.memory.summary import SummaryUpdate
 from kube_assistant.rules import NOTHING_TO_CONFIRM
 from kube_assistant.schemas.guard import PendingIncident
 from kube_assistant.schemas.incident import IncidentDecision, RejectedIncident
-from kube_assistant.schemas.memory import CommandWrite, Commit, TurnContext, TurnWrite
+from kube_assistant.schemas.memory import CommandWrite, Commit, SessionState, TurnContext, TurnWrite
 from kube_assistant.schemas.memory_trace import MemoryLoaded, MemoryWrites, RejectedKey
 from kube_assistant.schemas.preprocess import Preprocessed
 from kube_assistant.schemas.profile import ProfileDecision, Rejected
 
-__all__ = ["CONFLICT_REPLIES", "conflict_reply", "load_turn", "memory_writes"]
+__all__ = ["CONFLICT_REPLIES", "conflict_reply", "load_turn", "memory_writes", "without_memory"]
 
 # The whole answer of a turn whose writes didn't happen (D42): nothing of the turn is shown or kept.
 CONFLICT_REPLIES = {
@@ -60,6 +60,17 @@ def load_turn(
             window_turns=len(window), summary_through_turn=through, summary_age=last - through,
             unsummarized_turns=max(0, last - limits.window_turns - through),
         ),
+    )
+
+
+def without_memory(session_id: str, user_id: str, now: datetime) -> TurnContext:
+    """What a turn knows when the database can't be read (§3.7): nothing. It must not be written: its version is made up."""
+    return TurnContext(
+        session=SessionState(session_id=session_id, user_id=user_id, started_at=now, updated_at=now, summary=None, slot=None,
+                             slot_version=0, deferred=None),
+        profile=(), incidents=(), window=(), falling_out=(),
+        trace=MemoryLoaded(profile_keys=(), incident_ids=(), window_turns=0, summary_through_turn=0, summary_age=0,
+                           unsummarized_turns=0),
     )
 
 

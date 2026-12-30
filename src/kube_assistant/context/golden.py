@@ -84,9 +84,8 @@ def incident(**fields: str | None) -> Incident:
 
 def assembled(memory: TurnContext, chunks: Sequence[Chunk], message: str, *, settings: ContextSettings = SETTINGS,
               coverage: str = "some") -> Assembled:
-    cluster = next((each.value for each in memory.profile if each.key == "cluster_version"), None)
-    return assemble(memory, retrieved(chunks, coverage), version_facts(chunks, cluster, DOCS_VERSION), read(message),
-                    PROMPT, settings)
+    return assemble(memory, retrieved(chunks, coverage), version_facts(chunks, memory.cluster_version, DOCS_VERSION),
+                    read(message), PROMPT, settings)
 
 
 # --- the cases ---------------------------------------------------------------------------------------

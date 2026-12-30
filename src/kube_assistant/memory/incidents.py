@@ -6,13 +6,14 @@
   confirms it.
 * ``incident_updates``: who gets the session's slot at the end of the turn, and what waits for a later one.
   An incident never displaces L2 commands: it is deferred.
-* ``relevant_incidents``: what a later conversation loads (UC6).
+* ``relevant_incidents``: what a later conversation loads (UC6); ``referred_incidents``: which of those the message is
+  about, for the search query (D85).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import datetime
 from functools import lru_cache
 
@@ -38,7 +39,7 @@ from kube_assistant.schemas.llm_output import IncidentCandidate
 from kube_assistant.schemas.profile import UserMessage
 from kube_assistant.strict_model import StrictModel
 
-__all__ = ["LOADED_INCIDENTS", "IncidentUpdate", "check_incident", "incident_updates", "relevant_incidents"]
+__all__ = ["LOADED_INCIDENTS", "IncidentUpdate", "check_incident", "incident_updates", "referred_incidents", "relevant_incidents"]
 
 LOADED_INCIDENTS = 3                        # in the context of a turn (§4)
 
@@ -174,6 +175,17 @@ def _same(one: IncidentDraft, other: IncidentDraft) -> bool:
 def relevant_incidents(incidents: Sequence[Incident], text: str) -> tuple[Incident, ...]:
     """``incidents``: the user's, newest first, as the store gives them; ``text``: the message, redacted.
     The newest of the services it names; when it names none, the newest of all."""
+    return (_named(incidents, text) or tuple(incidents))[:LOADED_INCIDENTS]
+
+
+def referred_incidents(incidents: Sequence[Incident], text: str, cues: Collection[str]) -> tuple[Incident, ...]:
+    """Which of the loaded ``incidents``, newest first, the message is about (D2, D85): those whose service it names; if
+    none, the newest when it has one of ``cues``, whole words in lowercase; if not, none."""
+    if named := _named(incidents, text):
+        return named
+    return tuple(incidents[:1]) if set(cues) & set(re.findall(r"\w+", text.lower())) else ()
+
+
+def _named(incidents: Sequence[Incident], text: str) -> tuple[Incident, ...]:
     text = _line(text).lower()
-    named = [incident for incident in incidents if _names(text, incident.service)]
-    return tuple((named or incidents)[:LOADED_INCIDENTS])
+    return tuple(incident for incident in incidents if _names(text, incident.service))
