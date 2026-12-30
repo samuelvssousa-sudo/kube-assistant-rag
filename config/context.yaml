@@ -1,0 +1,10 @@
+# How much of a turn goes to the model (docs/02-architecture.md §3, step 6, D82). Over the budget, the oldest turns are
+# left out, and then the passages of the worst rank. The user's message is never cut.
+#
+# The loader refuses a file in which the input and the output don't fit in the window, or in which the prompt and the
+# schema of the answer already take all of the input.
+
+version: 1
+window_tokens: 16000                    # of the model. Low on purpose until there is a provider, which has its own
+max_input_tokens: 12000                 # the output is apart: max_output_tokens, in config/llm.yaml
+bytes_per_token: 3                      # as the budget of an evaluation run (D79): it estimates high

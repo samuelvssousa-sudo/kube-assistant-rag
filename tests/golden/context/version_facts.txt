@@ -1,0 +1,24 @@
+⟦profile⟧
+cluster_version: 1.31 (the user's words: we're on 1.31)
+⟦/profile⟧
+
+⟦version-facts⟧
+passage 1: PodLevelResources. In your cluster (v1.31): not available. History: alpha since v1.32, beta since v1.34, stable since v1.38. This task needs v1.34 or later, and your cluster (v1.31) is older: this task can't be used there.
+⟦/version-facts⟧
+
+⟦passages⟧
+⟦passage n="1" id="assign-pod-level-resources:pod-level-resources:0" title="Assign Pod-level Resources" url="https://kubernetes.io/docs/tasks/debug/debug-application/assign-pod-level-resources/#pod-level-resources"⟧
+Assign Pod-level Resources › Before you begin
+
+With `spec.resources`, the containers of a Pod share a budget.
+⟦/passage⟧
+⟦passage n="2" id="debug-pods:oomkilled:0" title="Debug Pods" url="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/#oomkilled"⟧
+Debug Pods › Memory limits
+
+A container that uses more memory than its limit can be terminated. Its reason is `OOMKilled`, and its exit code is 137.
+⟦/passage⟧
+⟦/passages⟧
+
+⟦message⟧
+Can I set resources for a whole Pod?
+⟦/message⟧

@@ -1,0 +1,27 @@
+⟦passages⟧
+⟦passage n="1" id="debug-pods:crashloopbackoff:0" title="Debug Pods" url="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/#crashloopbackoff"⟧
+Debug Pods › My pod is crashing
+
+A container that ends and is started again waits longer each time. The status `CrashLoopBackOff` says that it is in that wait.
+
+- Look at the last state of the container.
+- Read its logs.
+⟦/passage⟧
+⟦passage n="2" id="debug-pods:oomkilled:0" title="Debug Pods" url="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/#oomkilled"⟧
+Debug Pods › Memory limits
+
+A container that uses more memory than its limit can be terminated. Its reason is `OOMKilled`, and its exit code is 137.
+⟦/passage⟧
+⟦/passages⟧
+
+⟦message⟧
+My pod keeps restarting, this is its log:
+
+⟦pasted kind="log"⟧
+2026-05-04T09:00:01Z INFO starting payments-api
+2026-05-04T09:00:02Z ERROR cannot allocate memory
+2026-05-04T09:00:02Z FATAL exit 137
+⟦/pasted⟧
+
+What is wrong?
+⟦/message⟧

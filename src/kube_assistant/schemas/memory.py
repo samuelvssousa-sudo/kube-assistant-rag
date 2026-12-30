@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, Field, NonNegativeInt, PositiveInt, model_validator
 
-from kube_assistant.schemas.context import BLOCK_MARKS
+from kube_assistant.schemas.context import ALL_MARKS
 from kube_assistant.schemas.guard import GuardedAnswer, NoticeKind, Pending, PendingIncident
 from kube_assistant.schemas.incident import Incident, IncidentDraft
 from kube_assistant.schemas.memory_trace import MemoryLoaded
@@ -32,7 +32,7 @@ class Summary(StrictModel):
     fact and holds no instruction (§4). The type refuses the marks of a block, so it can't leave its own."""
 
     derived: Literal[True] = True
-    text: str = Field(min_length=1, max_length=SUMMARY_LENGTH, pattern=rf"^[^{BLOCK_MARKS}]*$")
+    text: str = Field(min_length=1, max_length=SUMMARY_LENGTH, pattern=rf"^[^{ALL_MARKS}]*$")
     through_turn: PositiveInt
 
 

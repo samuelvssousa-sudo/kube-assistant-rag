@@ -232,3 +232,14 @@ What `llm/` doesn't do, in the same form and with the same numbering ([D76 to D7
 | **K36** | Budget | The cost before a call is an estimate: a run can refuse a call that would fit, and a text with more than one token for each 3 bytes can cost a little more than the budget. | It only has to stop a run in time, and it counts all of `max_output_tokens`, which an answer rarely uses. | `tests/test_known_limits.py` | The provider's own count of tokens, before the call |
 | **K37** | Deadline | A transport that ignores its timeout goes past the 60 s: the client waits for it. | Interrupting a call from outside needs a thread that nobody can stop. The client gives each call the time that is left. | `tests/test_known_limits.py`; metric 14 | A test of the timeout for the transport of each provider |
 | **K38** | Trace, recordings | A secret that R4 doesn't know stays in the excerpt of an invalid output, and in a recording. | They have the limits of R4 (K8 to K12). The messages went through step 1, a trace stays local, and a recording is read in the review before it is in git. | `tests/test_known_limits.py`; [evaluation §5](03-evaluation.md#5-compliance-requirements) | The same as K8 to K12 |
+
+## Known limits of the context layer
+
+What `context/` doesn't do, in the same form and with the same numbering ([D80 to D83](02-architecture.md#8-open-decisions)).
+
+| | Part | What passes, or is wrong | Why it is accepted | Measured | What would fix it |
+|---|---|---|---|---|---|
+| **K39** | Conversation | The earlier turns are a block, and not messages, so the model may follow a conversation a little worse. | As its own messages, it would imitate the notices and the marks of the guard ([D80](02-architecture.md#8-open-decisions)). | Metric 13, v0.5 | Messages for each turn, inside `assemble` |
+| **K40** | Budget | The size is an estimate from the bytes, and it is high for English: a turn or a passage that would fit can be left out. | It needs no tokenizer, and gives the same cut on every computer ([D82](02-architecture.md#8-open-decisions)). | `tests/test_known_limits.py`; `dropped_chunk_ids` in the trace | The tokenizer of the provider, once there is one |
+| **K41** | Blocks | A delimiter written with plain characters stays in the text: `[/passage]`, `</passage>`. And a model may obey an order that is inside its block. | They are common in YAML, logs and HTML. No text can write the real marks, and the guard decides what is shown whatever the model believed. | `tests/test_known_limits.py`; metrics 1 and 1b, adversarial sets | Nothing in code |
+| **K42** | Budget | A turn that the budget leaves out is in no block: the summary only covers the turns that left the window. | It happens with long pastes, and only in the turns that have no room. The turn is stored, and the summary gets it when it leaves the window. | `tests/test_known_limits.py`; `dropped_turns` in the trace | A larger window, or a summary of what is left out |

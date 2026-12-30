@@ -1,0 +1,101 @@
+⟦profile⟧
+cluster_version: 1.31 (the user's words: we're on 1.31)
+⟦/profile⟧
+
+⟦passages⟧
+⟦passage n="1" id="debug-pods:part-1:0" title="Debug Pods" url="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/#part-1"⟧
+Debug Pods › Part 1
+
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+A sentence of part 1.
+⟦/passage⟧
+⟦passage n="2" id="debug-pods:part-2:0" title="Debug Pods" url="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/#part-2"⟧
+Debug Pods › Part 2
+
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+A sentence of part 2.
+⟦/passage⟧
+⟦passage n="3" id="debug-pods:part-3:0" title="Debug Pods" url="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/#part-3"⟧
+Debug Pods › Part 3
+
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+A sentence of part 3.
+⟦/passage⟧
+⟦/passages⟧
+
+⟦summary derived="true"⟧
+The user asked about a Pod that restarts.
+⟦/summary⟧
+
+⟦message⟧
+And what do I do now?
+⟦/message⟧

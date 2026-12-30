@@ -1,0 +1,74 @@
+⟦passages⟧
+⟦passage n="1" id="debug-pods:crashloopbackoff:0" title="Debug Pods" url="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/#crashloopbackoff"⟧
+Debug Pods › My pod is crashing
+
+A container that ends and is started again waits longer each time. The status `CrashLoopBackOff` says that it is in that wait.
+
+- Look at the last state of the container.
+- Read its logs.
+⟦/passage⟧
+⟦passage n="2" id="debug-pods:oomkilled:0" title="Debug Pods" url="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/#oomkilled"⟧
+Debug Pods › Memory limits
+
+A container that uses more memory than its limit can be terminated. Its reason is `OOMKilled`, and its exit code is 137.
+⟦/passage⟧
+⟦/passages⟧
+
+⟦summary derived="true"⟧
+The user asked about a Pod that restarts.
+⟦/summary⟧
+
+⟦conversation⟧
+⟦turn n="3"⟧
+⟦user⟧
+Question 3: why does it restart?
+⟦/user⟧
+⟦assistant⟧
+Answer 3: look at the events.
+⟦/assistant⟧
+⟦/turn⟧
+⟦turn n="4"⟧
+⟦user⟧
+Question 4: why does it restart?
+⟦/user⟧
+⟦assistant⟧
+Answer 4: look at the events.
+⟦/assistant⟧
+⟦/turn⟧
+⟦turn n="5"⟧
+⟦user⟧
+Question 5: why does it restart?
+⟦/user⟧
+⟦assistant⟧
+Answer 5: look at the events.
+⟦/assistant⟧
+⟦/turn⟧
+⟦turn n="6"⟧
+⟦user⟧
+Question 6: why does it restart?
+⟦/user⟧
+⟦assistant⟧
+Answer 6: look at the events.
+⟦/assistant⟧
+⟦/turn⟧
+⟦turn n="7"⟧
+⟦user⟧
+Question 7: why does it restart?
+⟦/user⟧
+⟦assistant⟧
+Answer 7: look at the events.
+⟦/assistant⟧
+⟦/turn⟧
+⟦turn n="8"⟧
+⟦user⟧
+Question 8: why does it restart?
+⟦/user⟧
+⟦assistant⟧
+Answer 8: look at the events.
+⟦/assistant⟧
+⟦/turn⟧
+⟦/conversation⟧
+
+⟦message⟧
+And what do I do now?
+⟦/message⟧

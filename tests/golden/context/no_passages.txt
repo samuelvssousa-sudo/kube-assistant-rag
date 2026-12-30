@@ -1,0 +1,18 @@
+⟦incidents⟧
+⟦incident id="inc_0a1b2c3d"⟧
+date: 2026-05-04
+service: payments-api
+symptom: CrashLoopBackOff
+root cause: memory limit too low
+fix: limit raised to 512Mi
+evidence: Last State: Terminated, Reason: OOMKilled
+⟦/incident⟧
+⟦/incidents⟧
+
+⟦passages⟧
+none: nothing in the documentation matches this message
+⟦/passages⟧
+
+⟦message⟧
+It's happening again
+⟦/message⟧

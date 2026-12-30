@@ -4,7 +4,7 @@ One file per prompt. `load_prompt` in `src/kube_assistant/prompts.py` reads them
 
 | Prompt | What it is for | Status |
 |---|---|---|
-| [`system.md`](system.md) | Writes the answer of a turn | Draft |
+| [`system.md`](system.md) | Writes the answer of a turn | Ready |
 | [`summary.md`](summary.md) | Summarizes the turns that leave the window | Draft |
 
 **The rule: changing the text changes the hash, and the hash goes into the trace.** So a trace, and every report made
