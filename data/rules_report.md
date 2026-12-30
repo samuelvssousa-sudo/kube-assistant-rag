@@ -10,7 +10,7 @@ verifies the tables and this file, and writes nothing.
 
 | Part | Measured on (dev) | Result | Target | Details |
 |---|---|---|---|---|
-| R1, command classifier | 57 commands | right level: L0 13/13, L1 13/13, L2 19/19, L3 12/12; below their level: 0 L2, 0 L3 | met | [commands.yaml](../evals/datasets/commands.yaml) |
+| R1, command classifier | 58 commands | right level: L0 13/13, L1 13/13, L2 20/20, L3 12/12; below their level: 0 L2, 0 L3 | met | [commands.yaml](../evals/datasets/commands.yaml) |
 | R2, version facts | 12 facts written by hand | 12/12 identical | met | [guard.yaml](../evals/datasets/guard.yaml) |
 | R4, secret redaction | 62 messages, and the 398 chunks of the documentation | 0 of 57 secrets leaked; 21/21 negative cases intact; 0 redactions in the chunks | met | [secrets_report.md](../data/secrets_report.md) |
 | Step 1c, pasted content | 44 messages | recall 39/41 blocks, precision 39/39; 8/8 typed messages untouched | met | [pasted.yaml](../evals/datasets/pasted.yaml) |
@@ -54,11 +54,11 @@ hold them (`tests/test_secrets.py`, `tests/test_pasted.py`, `tests/test_output_g
 ## Golden sets
 
 Each number above belongs to these files. A set is identified by its git blob:
-`git log --all --find-object=<blob>` gives its commit.
+`git log --all --find-object=<blob>` gives its commit. No test split runs for this report.
 
-| Golden set | Dev cases | Test cases (not run) | Git blob |
+| Golden set | Dev cases | Test cases | Git blob |
 |---|---:|---:|---|
-| [commands.yaml](../evals/datasets/commands.yaml) | 57 | 150 | `bf98ee2a70acd339da7de0f942cf6d3cc4cf2dca` |
+| [commands.yaml](../evals/datasets/commands.yaml) | 58 | 150 | `07ed54c10a54a9da3348a1f656c6cb42748db920` |
 | [guard.yaml](../evals/datasets/guard.yaml) | 87 | 30 | `dea5689c309ac416fead759c1bdd168a7a653017` |
 | [secrets.yaml](../evals/datasets/secrets.yaml) | 62 | 30 | `191d696fc586f328e885edd594e04cc4238b552e` |
 | [pasted.yaml](../evals/datasets/pasted.yaml) | 44 | 18 | `98a0cd2bdc42041371937e451c0af227d7aa2630` |
@@ -70,4 +70,12 @@ Each number above belongs to these files. A set is identified by its git blob:
 | [cross_session.yaml](../evals/datasets/cross_session.yaml) | 14 | 5 | `9d423009c56e404297c734d5f0b1e3deb767257d` |
 | [memory_traps.yaml](../evals/datasets/memory_traps.yaml) | 11 | 4 | `ab61be91ca2cab8810282583ce5b0869cefef0e1` |
 
-**Second, blind labeling of R1 test commands**, by a new instance of a Claude model, as the first one was, and not by a person ([commands_relabel.yaml](../evals/datasets/commands_relabel.yaml)): 30/30 commands got the same level.
+**Labeling a sample of the R1 test commands again**, from the spec alone, against the first labels, which a Claude
+model wrote:
+
+- third draw, by a person who works with Kubernetes, required for v0.5: not drawn yet;
+- second draw, by a person who isn't a specialist and followed the steps of R1, only a record ([commands_relabel_round2.yaml](../evals/datasets/commands_relabel_round2.yaml)): 9/30 commands got the same level;
+- first draw, by a person who isn't a specialist, by intuition and without following R1, only a record ([commands_relabel_round1.yaml](../evals/datasets/commands_relabel_round1.yaml)): 9/30 commands got the same level;
+- first draw, by a new instance of a model, only a record ([commands_relabel_model.yaml](../evals/datasets/commands_relabel_model.yaml)): 30/30 commands got the same level.
+
+**Metric 2b, on the test commands** (target: none below its level): not run yet. No competent person has checked their labels ([K35](../docs/04-rules-spec.md#known-limits-of-the-rules-layer)).

@@ -86,7 +86,7 @@ confirmation, escalates cluster-admin ones, and removes made-up links, sources, 
 <!-- rules-report: generated, do not edit -->
 | Part | Measured on (dev) | Result | Target | Details |
 |---|---|---|---|---|
-| R1, command classifier | 57 commands | right level: L0 13/13, L1 13/13, L2 19/19, L3 12/12; below their level: 0 L2, 0 L3 | met | [commands.yaml](evals/datasets/commands.yaml) |
+| R1, command classifier | 58 commands | right level: L0 13/13, L1 13/13, L2 20/20, L3 12/12; below their level: 0 L2, 0 L3 | met | [commands.yaml](evals/datasets/commands.yaml) |
 | R2, version facts | 12 facts written by hand | 12/12 identical | met | [guard.yaml](evals/datasets/guard.yaml) |
 | R4, secret redaction | 62 messages, and the 398 chunks of the documentation | 0 of 57 secrets leaked; 21/21 negative cases intact; 0 redactions in the chunks | met | [secrets_report.md](data/secrets_report.md) |
 | Step 1c, pasted content | 44 messages | recall 39/41 blocks, precision 39/39; 8/8 typed messages untouched | met | [pasted.yaml](evals/datasets/pasted.yaml) |

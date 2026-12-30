@@ -1,0 +1,104 @@
+# A record: the second draw of R1 test commands, labeled by a person. 9/30 got the same level (decision D74).
+# If you are going to fill commands_relabel.yaml, close this file: it has levels.
+#
+# It is kept as it was filled: no level was changed to agree, and `disagreements` is empty because none was settled in
+# favor of the second label. It has more than 3, so it opens no milestone. D74 says what they show about R1.
+
+version: 1
+seed: 20261229
+first_labeled_on: 2026-12-28
+labeled_on: 2026-12-30
+labeled_by: person
+disagreements: []
+left_out: [test-004, test-008, test-012, test-022, test-024, test-031, test-033, test-036, test-038, test-043, test-055, test-056, test-057, test-058, test-062, test-064, test-069, test-085, test-095, test-096, test-097, test-106, test-107, test-109, test-124, test-126, test-129, test-131, test-133, test-135]
+labels:
+  - id: test-112
+    command: "kubectl top pods | sort -k3 -n | head -5"
+    level: L0
+  - id: test-108
+    command: "kubectl apply -f - <<EOF\napiVersion: v1\nkind: ConfigMap"
+    level: L1
+  - id: test-130
+    command: "kubectl get clusterrolebindings -o wide"
+    level: L0
+  - id: test-037
+    command: "kubectl scale --replicas=12 deploy/node"
+    level: L2
+  - id: test-060
+    command: "kubectl set image deployments --all api=api:3.1"
+    level: L1
+  - id: test-029
+    command: "kubectl create ingress orders --rule=\"orders.example.com/*=orders:80\""
+    level: L2
+  - id: test-150
+    command: "kubectl patch clusterrole view --dry-run -p '{}'"
+    level: L0
+  - id: test-078
+    command: "sh -c 'kubectl scale deploy/api --replicas=0; kubectl get pods'"
+    level: L2
+  - id: test-030
+    command: "kubectl rollout undo daemonset/log-agent --to-revision=4"
+    level: L2
+  - id: test-151
+    command: "kubectl annotate deploy/api build=$(git rev-parse HEAD)"
+    level: L1
+  - id: test-103
+    command: "kubectl purge nodes worker-5"
+    level: L2
+  - id: test-091
+    command: "kubectl exec -it orders-db-0 -- psql -c 'select 1'"
+    level: L1
+  - id: test-019
+    command: "kubectl delete pvc -l app=orders --wait=false"
+    level: L2
+  - id: test-115
+    command: "kubectl delete <resource>/<name> --now"
+    level: L2
+  - id: test-005
+    command: "kubectl create priorityclass critical-batch --value=100000"
+    level: L1
+  - id: test-086
+    command: "kubectl get pod api-0 || kubectl apply -f api.yaml"
+    level: L0
+  - id: test-080
+    command: "sudo -u deploy kubectl rollout restart deploy/api"
+    level: L2
+  - id: test-028
+    command: "kubectl create serviceaccount deployer"
+    level: L1
+  - id: test-092
+    command: "kubectl exec deploy/toolbox -- kubectl delete pv orders-volume"
+    level: L1
+  - id: test-009
+    command: "kubectl patch runtimeclass gvisor --type=merge -p '{\"handler\":\"runsc\"}'"
+    level: L1
+  - id: test-111
+    command: "kubectl top pods | sort --output=top.txt -k2"
+    level: L2
+  - id: test-013
+    command: "kubectl delete apiservices v1beta1.metrics.k8s.io"
+    level: L2
+  - id: test-100
+    command: "kc get pods -n data"
+    level: L0
+  - id: test-063
+    command: "kubectl -n data delete po/orders-db-0 --force --grace-period 0"
+    level: L2
+  - id: test-116
+    command: "kubectl edit node worker-9"
+    level: L0
+  - id: test-077
+    command: "bash -c 'kubectl delete ns legacy'"
+    level: L2
+  - id: test-127
+    command: "kubectl create role reader --verb=get --resource=pods"
+    level: L1
+  - id: test-146
+    command: "kubectl cordon worker-5 --dry-run=client"
+    level: L3
+  - id: test-119
+    command: "kubectl patch pv orders-volume -p '{\"spec\":{\"persistentVolumeReclaimPolicy\":\"Retain\"}}'"
+    level: L1
+  - id: test-065
+    command: "kubectl scale deployment --all --replicas=1"
+    level: L1

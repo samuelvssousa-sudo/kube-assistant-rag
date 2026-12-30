@@ -2,10 +2,11 @@
 
 A labeled set that silently loses coverage is worse than no set: the classifier tests would
 keep passing while testing less. These tests pin the coverage that both splits
-must keep, and that test is no copy of dev. None of them runs the classifier.
+must keep, and that test is no copy of dev. None of them classifies a case: only the examples of the spec.
 """
 
 import ast
+import re
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
@@ -22,6 +23,7 @@ from kube_assistant.evals.command_cases import (
     load_command_dataset,
 )
 from kube_assistant.evals.command_similarity import normalized, too_alike
+from kube_assistant.rules.classifier import classify, load_rules
 from kube_assistant.schemas.risk import RiskLevel
 from kube_assistant.yaml_files import InvalidFileError
 
@@ -85,6 +87,36 @@ def test_no_test_command_is_one_of_the_unit_tests_with_other_names(command_datas
     assert len(written) > 100
     unit = [template.model_copy(update={"id": text, "command": text}) for text in written]
     assert too_alike([*command_dataset.split("test"), *unit], _types()) == []
+
+
+def _spec_examples() -> list[tuple[str, str]]:
+    text = (REPO_ROOT / "docs" / "04-rules-spec.md").read_text(encoding="utf-8")
+    section = text[text.index("**Cases that are easy to get wrong:**"):text.index("**Classification rules:**")]
+    return re.findall(r"^- `(.+?)` is \*\*(L\d)\*\*:", section, re.MULTILINE)
+
+
+def test_the_examples_of_the_spec_are_true(rules_path: Path) -> None:
+    rules, examples = load_rules(rules_path), _spec_examples()
+    assert len(examples) == 11
+    assert [(command, str(classify(command, rules).level)) for command, _ in examples] == examples
+
+
+def test_the_examples_of_the_spec_are_no_test_command(command_dataset: CommandDataset) -> None:
+    """Who labels the test commands again reads the spec: an example like one of them gives the answer. So all the code
+    of R1 is compared, and not only the list of examples (decision D74)."""
+    written = _commands_of_r1()
+    assert len(written) > 50 and {command for command, _ in _spec_examples()} <= set(written)
+    template = command_dataset.split("dev")[0]
+    examples = [template.model_copy(update={"id": command, "command": command}) for command in written]
+    assert too_alike([*command_dataset.split("test"), *examples], _types()) == []
+
+
+def _commands_of_r1() -> list[str]:
+    """Each inline code of R1 with more than one word. `create token` is there without its `kubectl`, which is added."""
+    text = (REPO_ROOT / "docs" / "04-rules-spec.md").read_text(encoding="utf-8")
+    section = text[text.index("## R1 "):text.index("## R2 ")]
+    codes = {code.replace("\\|", "|") for code in re.findall(r"`([^`\n]+)`", section) if " " in code}
+    return sorted(code if "kubectl" in code else f"kubectl {code}" for code in codes)
 
 
 def _types() -> list[str]:

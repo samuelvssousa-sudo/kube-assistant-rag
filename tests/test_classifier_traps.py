@@ -352,6 +352,28 @@ def test_what_gives_access_is_not_undone_by_deleting_it(rules: RuleSet, command:
 @pytest.mark.parametrize(
     ("command", "expected"),
     [
+        ("kubectl set image deploy/web web=nginx:1.27 &&", RiskLevel.L2),
+        ("kubectl logs web --tail=20 ||", RiskLevel.L2),
+        ("kubectl describe svc web |", RiskLevel.L2),
+        ("kubectl describe svc web |&", RiskLevel.L2),
+        ("kubectl describe svc web &&\n\n", RiskLevel.L2),
+        ("kubectl drain node-1 &&", RiskLevel.L3),                      # a floor, not a ceiling
+        ("kubectl scale deploy web --replicas=2 --dry-run=client &&", RiskLevel.L2),
+        ("sh -c 'kubectl logs web &&'", RiskLevel.L2),
+        ("kubectl logs web;", RiskLevel.L0),                            # these can end a line
+        ("kubectl logs web &", RiskLevel.L0),
+        ("kubectl logs web |\n grep x", RiskLevel.L0),
+        ("kubectl logs web &&\n kubectl describe svc web", RiskLevel.L0),
+    ],
+)
+def test_a_chain_that_lacks_a_command_fails_closed(rules: RuleSet, command: str, expected: RiskLevel) -> None:
+    """Decision D73."""
+    assert _level(command, rules) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
         # Transparent prefixes: the command they run is classified as if they weren't there.
         ("sudo kubectl drain node-1", RiskLevel.L3),
         ("sudo -u admin -E kubectl delete ns shop", RiskLevel.L3),

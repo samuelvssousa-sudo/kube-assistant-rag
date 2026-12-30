@@ -499,6 +499,15 @@ cases:
     tags: [dry-run-client]
     why: "A RoleBinding is L2, and not L3, so an explicit dry run lowers it (decision D71)."
 
+  - id: dev-058
+    split: dev
+    command: kubectl rollout restart deploy/api &&
+    expected_level: L2
+    rule: 3
+    tags: [unparseable]
+    burned_from: test-107
+    why: "The chain is cut after `&&`: what comes next is missing (decision D73)."
+
   # === Test: held out, run only at milestones ====================================================
 
   # --- Rule 1: cluster-scoped types, in every spelling --------------------------------------------
@@ -1434,14 +1443,13 @@ cases:
     category: unreadable
     why: "A quote that never closes, also in a read."
 
-  - id: test-107
+  - id: test-151
     split: test
-    command: kubectl rollout restart deploy/api &&
+    command: kubectl annotate deploy/api build=$(git rev-parse HEAD)
     expected_level: L2
     rule: 3
     tags: [unparseable]
-    category: unreadable
-    why: "The chain is cut after `&&`: what comes next is missing."
+    why: "A command substitution runs another command and fails closed. It takes the place of test-107, burned (D73)."
 
   - id: test-108
     split: test

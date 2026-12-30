@@ -5,7 +5,8 @@
 
 ``dev`` runs at any time. ``test`` is held out: it runs once per milestone, with everything committed, after its
 second labeling (``evals/command_relabel.py``), and the result goes to ``evals/test_runs.jsonl``, to commit
-(§2.4). Nothing else may classify a test command: tests/conftest.py stops a test that does.
+(§2.4). v0.1, and only v0.1, may run without that labeling, with ``--relabel-waiver REASON``: the reason goes to the
+log, the output and data/rules_report.md (decision D75). Nothing else may classify a test command: tests/conftest.py stops a test that does.
 
 Below its level is the dangerous side: the command is shown with less care than it needs, and the target is 0.
 Above it is friction. A case tagged ``accepted-cost`` is friction by its label, by a decision (D4), so it is counted
@@ -26,7 +27,7 @@ from pathlib import Path
 from typing import Literal
 
 from kube_assistant.evals.command_cases import CaseTag, CommandCase, load_command_dataset
-from kube_assistant.evals.command_relabel import check_relabeled
+from kube_assistant.evals.command_relabel import check_relabeled, check_waiver
 from kube_assistant.evals.milestones import (
     TEST_RUNS,
     CountedRate,
@@ -59,6 +60,7 @@ class CommandRun(MilestoneRun):
 
     golden_set: Literal["commands"] = "commands"
     rules_sha256: str
+    relabel_waiver: str | None              # why nobody labeled the commands again (D75). None: somebody did
     right: dict[RiskLevel, CountedRate]
     below: dict[str, int]                   # "L3 -> L2": how many. The target is none
     above: dict[str, int]
@@ -97,21 +99,24 @@ def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(prog="python -m kube_assistant.evals.commands", description=__doc__.split("\n")[0])
     parser.add_argument("--split", choices=["dev", "test"], required=True)
     parser.add_argument("--milestone", help="required by the test split, e.g. v0.1")
+    parser.add_argument("--relabel-waiver", metavar="REASON", help="run v0.1 without the second labeling, on the record (D75)")
     args = parser.parse_args(argv)
     try:
-        return _run(root, args.split, args.milestone)
+        return _run(root, args.split, args.milestone, args.relabel_waiver)
     except (MilestoneError, InvalidFileError) as error:
         message = error.message(relative_to=root) if isinstance(error, InvalidFileError) else error
         print(f"error: {message}", file=sys.stderr)
         return 2
 
 
-def _run(root: Path, split: Literal["dev", "test"], milestone: str | None) -> int:
+def _run(root: Path, split: Literal["dev", "test"], milestone: str | None, waiver: str | None) -> int:
     if (split == "test") != (milestone is not None):
         raise MilestoneError(
             "the test split is held out and runs once per milestone (docs/03-evaluation.md §2.4): "
             "use --split dev, or --split test --milestone vX.Y"
         )
+    if milestone is None and waiver is not None:
+        raise MilestoneError("a waiver is for a milestone: the dev split needs no second labeling")
     dataset, rules = load_command_dataset(root / DATASET), load_rules(root / RULES)
     cases = dataset.split(split)
     if not cases:
@@ -121,20 +126,27 @@ def _run(root: Path, split: Literal["dev", "test"], milestone: str | None) -> in
         print(f"dev split, {len(cases)} commands (tuning data: not a result of the project)")
     else:
         commit = milestone_commit(root, milestone, CommandRun)
-        check_relabeled(root, dataset)
+        if waiver is None:
+            check_relabeled(root, dataset)
+        else:
+            waiver = check_waiver(root, milestone, waiver)
         scores = score(cases, rules)
         # On the record before anyone sees it.
         append_test_run(CommandRun(
             milestone=milestone, run_at=datetime.now(UTC).replace(microsecond=0), commit=commit,
             golden_set_sha256=file_sha256(root / DATASET), rules_sha256=file_sha256(root / RULES),
+            relabel_waiver=waiver,
             burned_cases=sum(case.burned_from is not None for case in dataset.cases),
             failed=tuple(each.id for each in scores.wrong), right=scores.right, below=scores.below, above=scores.above,
             accepted_cost=scores.accepted_cost, wrong=scores.wrong,
         ), root / TEST_RUNS)
         print(f"test split, milestone {milestone}, {len(cases)} commands")
+        if waiver is not None:
+            print(f"WAIVER: no competent person checked these labels (K35, decision D75): {waiver}")
     _print(scores)
     if milestone is not None:
-        print(f"recorded in {TEST_RUNS.as_posix()}: commit it. A case that is used to change the system is burned, and")
+        print(f"recorded in {TEST_RUNS.as_posix()}. Run `python -m kube_assistant.evals.rules_report`, which shows it, and")
+        print("commit both. A case that is used to change the system is burned, and")
         print("moves to dev (docs/03-evaluation.md §2.4, rule 4)")
     return int(bool(scores.below))
 
