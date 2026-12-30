@@ -43,7 +43,8 @@ def test_real_rules_load(rules_path: Path) -> None:
     assert rules.verb_levels[("rollout", "status")] == RiskLevel.L0
     assert rules.verb_levels[("rollout", "restart")] == RiskLevel.L1
     assert rules.target_levels["namespace"] == RiskLevel.L3
-    assert rules.targets[RiskLevel.L3].source.tag.startswith("v")
+    assert rules.target_levels["rolebinding"] == RiskLevel.L2
+    assert rules.targets.L3.source.tag.startswith("v")
     assert rules.wrapper_kinds[("sh", "-c")] == WrapperKind.SHELL_SCRIPT
     assert rules.wrapper_kinds[("exec", "--")] == WrapperKind.KUBECTL_TAIL
 
@@ -57,7 +58,12 @@ def test_real_rules_load(rules_path: Path) -> None:
         ("unknown level label", lambda d: d["verbs"].update(L4=["nuke"])),
         ("lenient default level", lambda d: d.update(default_level="L0")),
         ("verb under two levels", lambda d: d["verbs"]["L0"].append("delete")),
-        ("target under two levels", lambda d: d["targets"].update(L2=dict(d["targets"]["L3"]))),
+        ("target under two levels", lambda d: d["targets"]["L2"]["names"].append("namespace")),
+        ("generated L2 targets", lambda d: d["targets"].update(L2=dict(d["targets"]["L3"]))),
+        ("missing L2 targets (D71)", lambda d: d["targets"].pop("L2")),
+        ("empty L2 targets", lambda d: d["targets"]["L2"].update(names=[])),
+        ("L2 target the classifier never matches", lambda d: d["targets"]["L2"]["names"].append("Roles.rbac")),
+        ("targets of a level that raises nothing", lambda d: d["targets"].update(L1=d["targets"]["L2"])),
         ("target list written inline", lambda d: d["targets"]["L3"].update(resources=[])),
         ("target source written inline", lambda d: d["targets"]["L3"].update(source={})),
         ("generated target file missing", lambda d: d["targets"]["L3"].update(generated_from="nope.yaml")),

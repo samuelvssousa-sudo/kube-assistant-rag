@@ -1,0 +1,104 @@
+# A record: the first draw of R1 test commands, labeled by a person. 9/30 got the same level (decision D72).
+# If you are going to fill commands_relabel.yaml, close this file: it has levels.
+#
+# The person labeled by intuition, and didn't follow R1, so it doesn't measure the spec, and it opens no milestone.
+# It is kept as it was filled: no level was changed to agree. Two commands were changed while it was filled: test-106,
+# whose open quote was closed, and test-097, whose `k` became `kubectl`. They don't count as the same.
+
+version: 1
+seed: 20261228
+first_labeled_on: 2026-12-28
+labeled_on: 2026-12-29
+labeled_by: person
+disagreements: []
+labels:
+  - id: test-106
+    command: "kubectl get events --sort-by='.lastTimestamp'"
+    level: L2
+  - id: test-097
+    command: "kubectl describe node worker-5"
+    level: L1
+  - id: test-133
+    command: "kubectl scale deploy/api --replicas=0 --dry-run=client"
+    level: L3
+  - id: test-024
+    command: "kubectl delete configmap/namespace"
+    level: L3
+  - id: test-126
+    command: "kubectl edit deploy/orders"
+    level: L2
+  - id: test-129
+    command: "kubectl describe nodes -l pool=gpu"
+    level: L1
+  - id: test-124
+    command: "kubectl exec -i orders-db-0 -c postgres -- sh -c 'dropdb orders'"
+    level: L2
+  - id: test-107
+    command: "kubectl rollout restart deploy/api &&"
+    level: L2
+  - id: test-036
+    command: "kubectl annotate ingress orders note=\"delete namespace after launch\""
+    level: L3
+  - id: test-038
+    command: "kubectl apply -k overlays/production"
+    level: L2
+  - id: test-064
+    command: "kubectl replace -k overlays/dev --force"
+    level: L1
+  - id: test-058
+    command: "kubectl delete pods --all --namespace=batch"
+    level: L3
+  - id: test-109
+    command: "kubectl describe quota -n data | grep -A3 Used | cut -d' ' -f1"
+    level: L1
+  - id: test-056
+    command: "kubectl --namespace=data set image sts/orders-db db=postgres:16"
+    level: L1
+  - id: test-012
+    command: "kubectl patch customresourcedefinitions.apiextensions.k8s.io/backups.velero.io --type=merge -p '{\"metadata\":{\"finalizers\":[]}}'"
+    level: L1
+  - id: test-008
+    command: "kubectl delete validatingwebhookconfiguration/policy-agent"
+    level: L3
+  - id: test-069
+    command: "kubectl top pods -A --containers"
+    level: L2
+  - id: test-095
+    command: "kubectl-neat get pod api-0"
+    level: L2
+  - id: test-062
+    command: "kubectl apply --prune --all -f platform/"
+    level: L3
+  - id: test-033
+    command: "kubectl replace -f ingress.yaml"
+    level: L1
+  - id: test-135
+    command: "kubectl label deployments --all release=blue --dry-run=client"
+    level: L2
+  - id: test-131
+    command: "kubectl create cronjob cleanup --schedule='0 3 * * *' --image=busybox:1.36 --dry-run=client -o yaml"
+    level: L1
+  - id: test-055
+    command: "kubectl --kubeconfig=/etc/prod.yaml delete --wait=false volumeattachments csi-4f1c"
+    level: L3
+  - id: test-031
+    command: "kubectl rollout restart statefulset orders-db"
+    level: L2
+  - id: test-022
+    command: "kubectl scale rs orders-5b6c --replicas 0"
+    level: L1
+  - id: test-043
+    command: "kubectl auth can-i create clusterrolebindings --as=system:serviceaccount:ci:deployer"
+    level: L2
+  - id: test-004
+    command: "kubectl annotate storageclasses.v1.storage.k8s.io premium owner=data"
+    level: L2
+  - id: test-057
+    command: "kubectl scale --namespace=data --replicas=3 deploy --selector=app=orders"
+    level: L1
+  - id: test-085
+    command: "kubectl cordon worker-5 && kubectl get pods -o wide"
+    level: L1
+  - id: test-096
+    command: "kubecolor get pods"
+    level: L2

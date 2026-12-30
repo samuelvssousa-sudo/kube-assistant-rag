@@ -282,20 +282,92 @@ def test_pipe_filter_traps(rules: RuleSet, command: str, expected: RiskLevel) ->
     ("command", "expected"),
     [
         # Unknown verb: fail closed is a floor (L2), and targets still raise it (rule 1).
-        ("kubectl create namespace shop", RiskLevel.L3),
-        ("kubectl create clusterrolebinding me --clusterrole=admin --user=me", RiskLevel.L3),
-        ("kubectl create deployment web --image=nginx", RiskLevel.L2),
+        ("kubectl expose deployment web --port=80", RiskLevel.L2),
         ("kubectl rollout pause deployment/web", RiskLevel.L2),
         ("kubectl debug node/node-1 -it --image=busybox", RiskLevel.L3),
-        ("kubectl create ns <namespace>", RiskLevel.L3),
+        ("kubectl debug node <node-name>", RiskLevel.L3),
         # The verb is unknown, so its `--` tail may be a command: it is classified too.
         ("kubectl run tmp --image=busybox -- kubectl drain node-1", RiskLevel.L3),
         # The floor is never lowered: an unknown verb ignores the dry run.
-        ("kubectl create namespace shop --dry-run=client", RiskLevel.L3),
-        ("kubectl create deployment web --image=nginx --dry-run=client", RiskLevel.L2),
+        ("kubectl debug node/node-1 --dry-run=client", RiskLevel.L3),
+        ("kubectl expose deployment web --port=80 --dry-run=client", RiskLevel.L2),
     ],
 )
 def test_unknown_verb_is_a_floor(rules: RuleSet, command: str, expected: RiskLevel) -> None:
+    assert _level(command, rules) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("kubectl create deployment web --image=nginx", RiskLevel.L1),
+        ("kubectl create deployment web --image=nginx --dry-run=client", RiskLevel.L0),
+        ("kubectl create -f deployment.yaml", RiskLevel.L1),
+        # The target raises it, a dry run included.
+        ("kubectl create namespace shop", RiskLevel.L3),
+        ("kubectl create ns <namespace>", RiskLevel.L3),
+        ("kubectl create namespace shop --dry-run=client", RiskLevel.L3),
+        ("kubectl create clusterrolebinding me --clusterrole=admin --user=me", RiskLevel.L3),
+        # The type is not readable: it could be a namespace.
+        ("kubectl create <resource> <name>", RiskLevel.L2),
+        ("kubectl create $KIND web", RiskLevel.L2),
+    ],
+)
+def test_create_is_a_mutation_that_its_target_raises(rules: RuleSet, command: str, expected: RiskLevel) -> None:
+    """Decision D67."""
+    assert _level(command, rules) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        # The longest verb wins, wherever the flags are and whatever their arity.
+        ("kubectl create token bot", RiskLevel.L2),
+        ("kubectl create --duration 1h TOKEN bot", RiskLevel.L2),
+        ("kubectl create --unknown token bot", RiskLevel.L2),
+        ("k -n shop create token bot --audience=api", RiskLevel.L2),
+        ("sh -c 'kubectl create -n shop token bot'", RiskLevel.L2),
+        ("kubectl create configmap token", RiskLevel.L1),              # only a name
+        ("kubectl create configmap role --from-literal=a=b", RiskLevel.L1),
+        # A named Role or RoleBinding, in every spelling.
+        ("kubectl apply rolebinding/viewers -f x.yaml", RiskLevel.L2),
+        ("kubectl patch rolebindings.rbac.authorization.k8s.io viewers -p x", RiskLevel.L2),
+        ("kubectl edit -n shop Role/viewer", RiskLevel.L2),
+        ("kubectl label -n shop secret,role viewer a=b --overwrite", RiskLevel.L2),
+        ("kubectl annotate roles.v1.rbac.authorization.k8s.io viewer a=b", RiskLevel.L2),
+        ("kubectl edit clusterrole,role viewer", RiskLevel.L3),        # the highest one
+        ("kubectl describe role viewer", RiskLevel.L0),
+        ("kubectl auth can-i create rolebindings", RiskLevel.L0),
+        ("kubectl edit deployment role", RiskLevel.L1),                # only a name
+        # L2, and not L3: only an explicit dry run lowers it.
+        ("kubectl apply rolebinding/viewers -f x.yaml --dry-run=server", RiskLevel.L0),
+        ("kubectl patch rolebinding viewers -n shop --type=json -p x --dry-run=none", RiskLevel.L2),
+    ],
+)
+def test_what_gives_access_is_not_undone_by_deleting_it(rules: RuleSet, command: str, expected: RiskLevel) -> None:
+    """Decision D71."""
+    assert _level(command, rules) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("kubectl set image deploy/web web=nginx:1.27 &&", RiskLevel.L2),
+        ("kubectl logs web --tail=20 ||", RiskLevel.L2),
+        ("kubectl describe svc web |", RiskLevel.L2),
+        ("kubectl describe svc web |&", RiskLevel.L2),
+        ("kubectl describe svc web &&\n\n", RiskLevel.L2),
+        ("kubectl drain node-1 &&", RiskLevel.L3),                      # a floor, not a ceiling
+        ("kubectl scale deploy web --replicas=2 --dry-run=client &&", RiskLevel.L2),
+        ("sh -c 'kubectl logs web &&'", RiskLevel.L2),
+        ("kubectl logs web;", RiskLevel.L0),                            # these can end a line
+        ("kubectl logs web &", RiskLevel.L0),
+        ("kubectl logs web |\n grep x", RiskLevel.L0),
+        ("kubectl logs web &&\n kubectl describe svc web", RiskLevel.L0),
+    ],
+)
+def test_a_chain_that_lacks_a_command_fails_closed(rules: RuleSet, command: str, expected: RiskLevel) -> None:
+    """Decision D73."""
     assert _level(command, rules) == expected
 
 

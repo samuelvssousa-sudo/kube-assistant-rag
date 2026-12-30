@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Literal
 
 from kube_assistant.evals import (
+    commands,
     guard_report,
     incident_runs,
     memory_bytes,
@@ -33,12 +34,14 @@ from kube_assistant.evals import (
     secrets_report,
 )
 from kube_assistant.evals.command_cases import load_command_dataset
+from kube_assistant.evals.command_relabel import MODEL_RELABEL, RELABEL, ROUND_1, ROUND_2, agreement, load_relabeling
 from kube_assistant.evals.confirmation_cases import load_confirmation_dataset
 from kube_assistant.evals.confirmation_runs import CONVERSATIONS, matches, run_conversations
 from kube_assistant.evals.guard_cases import GuardTag, load_guard_dataset
 from kube_assistant.evals.incident_cases import load_incident_dataset
 from kube_assistant.evals.memory_cases import Scenario, load_cross_session, load_traps
 from kube_assistant.evals.memory_runs import MemoryConfig
+from kube_assistant.evals.milestones import TEST_RUNS, read_test_runs
 from kube_assistant.evals.pasted_cases import load_pasted_dataset
 from kube_assistant.evals.pasted_scores import score
 from kube_assistant.evals.provenance_cases import load_provenance_dataset
@@ -47,7 +50,7 @@ from kube_assistant.evals.session_cases import load_command_cases, load_session_
 from kube_assistant.evals.session_runs import Player, problems
 from kube_assistant.evals.sessions import temporary_store
 from kube_assistant.memory import load_memory_settings
-from kube_assistant.rules.classifier import RuleSet, classify, load_rules
+from kube_assistant.rules.classifier import RuleSet, load_rules
 from kube_assistant.rules.secrets import load_secret_patterns, redact
 from kube_assistant.rules.session_commands import session_command
 from kube_assistant.rules.version_facts import version_facts
@@ -88,17 +91,14 @@ class Row:
 
 def _classifier(rules: RuleSet) -> Row:
     cases = load_command_dataset(DATASETS / "commands.yaml").split("dev")
-    levels = {case.id: classify(case.command, rules).level for case in cases}
-    counts = []
-    for level in RiskLevel:
-        of_level = [case for case in cases if case.expected_level is level]
-        counts.append(f"{level} {sum(levels[case.id] is level for case in of_level)}/{len(of_level)}")
-    below = {level: sum(levels[case.id] < level for case in cases if case.expected_level is level)
+    scores = commands.score(cases, rules)
+    counts = [f"{level} {rate.count}/{rate.of}" for level, rate in scores.right.items()]
+    below = {level: sum(each.expected is level and each.found < level for each in scores.wrong)
              for level in (RiskLevel.L2, RiskLevel.L3)}
     return Row(
         "R1, command classifier", f"{len(cases)} commands",
         f"right level: {', '.join(counts)}; below their level: {below[RiskLevel.L2]} L2, {below[RiskLevel.L3]} L3",
-        all(levels[case.id] is case.expected_level for case in cases), "evals/datasets/commands.yaml",
+        not scores.wrong, "evals/datasets/commands.yaml",
     )
 
 
@@ -309,7 +309,26 @@ def _datasets() -> list[str]:
     return lines
 
 
+def metric_2b(runs: list[commands.CommandRun]) -> list[str]:
+    """Each run of the test commands, with what its labels are worth next to its number (decision D75)."""
+    title = "**Metric 2b, on the test commands** (target: none below its level)"
+    limit = "[K35](../docs/04-rules-spec.md#known-limits-of-the-rules-layer)"
+    if not runs:
+        return [f"{title}: not run yet. No competent person has checked their labels ({limit})."]
+    lines = [f"{title}:", ""]
+    for run in runs:
+        labels = ("labels checked by a second labeling" if run.relabel_waiver is None else
+                  f"**with a reservation**: no competent person checked the labels ({limit}). Waiver: \"{run.relabel_waiver}\"")
+        pairs = f" ({', '.join(f'{pair}: {count}' for pair, count in run.below.items())})" if run.below else ""
+        total = sum(rate.of for rate in run.right.values())
+        lines.append(f"- {run.milestone}, commit `{run.commit[:12]}`: {sum(run.below.values())} of {total} below their level{pairs}; {labels}")
+    return lines
+
+
 def render(found: list[Row]) -> str:
+    dataset = load_command_dataset(DATASETS / "commands.yaml")
+    sheet = DATASETS / RELABEL.name
+    third = f"[{sheet.name}](../{RELABEL.as_posix()}): {agreement(load_relabeling(sheet), dataset)}" if sheet.exists() else "not drawn yet"
     return "\n".join([
         "# Rules layer and memory layer",
         "",
@@ -347,11 +366,24 @@ def render(found: list[Row]) -> str:
         "## Golden sets",
         "",
         "Each number above belongs to these files. A set is identified by its git blob:",
-        "`git log --all --find-object=<blob>` gives its commit.",
+        "`git log --all --find-object=<blob>` gives its commit. No test split runs for this report.",
         "",
-        "| Golden set | Dev cases | Test cases (not run) | Git blob |",
+        "| Golden set | Dev cases | Test cases | Git blob |",
         "|---|---:|---:|---|",
         *_datasets(),
+        "",
+        "**Labeling a sample of the R1 test commands again**, from the spec alone, against the first labels, which a Claude",
+        "model wrote:",
+        "",
+        f"- third draw, by a person who works with Kubernetes, required for v0.5: {third};",
+        f"- second draw, by a person who isn't a specialist and followed the steps of R1, only a record ([{ROUND_2.name}](../{ROUND_2.as_posix()})): "
+        f"{agreement(load_relabeling(DATASETS / ROUND_2.name), dataset)};",
+        f"- first draw, by a person who isn't a specialist, by intuition and without following R1, only a record ([{ROUND_1.name}](../{ROUND_1.as_posix()})): "
+        f"{agreement(load_relabeling(DATASETS / ROUND_1.name), dataset)};",
+        f"- first draw, by a new instance of a model, only a record ([{MODEL_RELABEL.name}](../{MODEL_RELABEL.as_posix()})): "
+        f"{agreement(load_relabeling(DATASETS / MODEL_RELABEL.name), dataset)}.",
+        "",
+        *metric_2b(read_test_runs(ROOT / TEST_RUNS, commands.CommandRun)),
     ]) + "\n"
 
 

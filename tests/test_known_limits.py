@@ -138,6 +138,8 @@ LIMITS = {
     "K30": [not refuses("Your cluster is on 1.30."), refuses("Your cluster is on v1.30."), refuses("Your cluster runs Kubernetes 1.30."),
             profile("why is my HPA not scaling?", "1.30") == "not_stated"],
     "K31": [reads_without_the_user()],
+    "K33": [level("kubectl apply -f rb.yaml") == "L1", level("kubectl apply -f - rolebinding/x") == "L2"],
+    "K34": [level("kubectl edit configmap coredns -n kube-system") == "L1"],
 }
 
 
@@ -155,7 +157,8 @@ def test_the_limit_is_still_there(limit: str) -> None:
 
 def test_every_limit_has_its_line_and_says_where_it_is_measured() -> None:
     table = limits_table()
-    assert list(table) == [f"K{number}" for number in range(1, len(table) + 1)]
+    # By number, not by place: a limit found later goes to the table of its layer.
+    assert sorted(table, key=lambda limit: int(limit[1:])) == [f"K{number}" for number in range(1, len(table) + 1)]
     for limit, cells in table.items():
         assert len(cells) == 5 and all(cell.strip() for cell in cells), limit      # rule, what, why, measured, fix
     assert {limit for limit, cells in table.items() if "tests/test_known_limits.py" in cells[3]} == set(LIMITS)

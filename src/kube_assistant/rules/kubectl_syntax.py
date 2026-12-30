@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import shlex
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 class UnparseableCommand(ValueError):
@@ -44,6 +44,7 @@ COMMAND_VALUE_FLAGS = GLOBAL_VALUE_FLAGS | frozenset({
     "--field-selector", "--replicas", "--grace-period", "--timeout", "--type", "--sort-by",
     "--since", "--since-time", "--tail", "--image", "-L", "--label-columns", "--template",
     "--current-replicas", "--resource-version", "--pod-running-timeout", "--field-manager",
+    "--clusterrole", "--role", "--verb", "--resource", "--duration",
 })
 # `--dry-run` and `--cascade` have an optional value: kubectl reads `--dry-run client` as a bare
 # `--dry-run` followed by the positional `client`. Treating them as boolean matches kubectl.
@@ -172,8 +173,13 @@ class Segment:
         return " ".join(self.words)
 
 
+_NEEDS_A_COMMAND_AFTER = frozenset({"|", "|&", "||", "&&"})      # `;` and `&` can end a line
+
+
 def split_segments(tokens: list[str]) -> list[Segment]:
     """Split tokens on command separators. Empty segments (`a ;; b`, a trailing `;`) are dropped.
+
+    A chain that ends in `|`, `||` or `&&` lacks a command, so its last segment is not fully read (decision D73).
 
     Limitation: shlex removes quotes, so a quoted `"&&"` argument looks like an operator. That
     only splits a command more than needed; each part is still classified, and fails closed if
@@ -183,6 +189,7 @@ def split_segments(tokens: list[str]) -> list[Segment]:
     words: list[str] = []
     unsupported: list[str] = []
     after_pipe = False
+    open_operator = ""
 
     def flush() -> None:
         if words or unsupported:
@@ -196,13 +203,19 @@ def split_segments(tokens: list[str]) -> list[Segment]:
             flush()
             # A pipe may be followed by a line break (`cmd |⏎ grep x`); `||` is not a pipe.
             after_pipe = token.strip("\n") == "|"
+            if operator := token.strip("\n"):               # a line break after it doesn't close the chain
+                open_operator = operator if operator in _NEEDS_A_COMMAND_AFTER else ""
         elif is_punctuation:
             unsupported.append(f"shell syntax {token!r}")  # `>`, `<`, `(`, `)`, ...
         else:
             if "`" in token or "$(" in token:
                 unsupported.append("command substitution")
             words.append(token)
+            open_operator = ""
     flush()
+    if open_operator and segments:
+        last = segments[-1]
+        segments[-1] = replace(last, unsupported=(*last.unsupported, f"nothing after {open_operator!r}"))
     return segments
 
 

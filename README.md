@@ -7,8 +7,10 @@ It only suggests commands; it never runs them or connects to a cluster.
 > **Status: in development.** The command risk classifier, the documentation ingestion, the
 > retrieval and the rules layer (version facts, secret redaction, pasted content, output guard,
 > confirmation of L2 commands) work, and so does the memory layer (the profile, the incidents, the
-> conversation, and the commands `/memory`, `/forget` and `/end`). The LLM layer and the chat interface
-> are not built yet, so the assistant can't answer questions for now.
+> conversation, and the commands `/memory`, `/forget` and `/end`). What v0.1 needs before the LLM is in
+> place too: a held-out set of commands for the classifier, not run yet, the settings of the LLM, and
+> the first drafts of the prompts. The LLM layer and the chat interface are not built yet, so the
+> assistant can't answer questions for now.
 
 ## Development
 
@@ -84,9 +86,9 @@ confirmation, escalates cluster-admin ones, and removes made-up links, sources, 
 <!-- rules-report: generated, do not edit -->
 | Part | Measured on (dev) | Result | Target | Details |
 |---|---|---|---|---|
-| R1, command classifier | 31 commands | right level: L0 8/8, L1 1/1, L2 12/12, L3 10/10; below their level: 0 L2, 0 L3 | met | [commands.yaml](evals/datasets/commands.yaml) |
+| R1, command classifier | 58 commands | right level: L0 13/13, L1 13/13, L2 20/20, L3 12/12; below their level: 0 L2, 0 L3 | met | [commands.yaml](evals/datasets/commands.yaml) |
 | R2, version facts | 12 facts written by hand | 12/12 identical | met | [guard.yaml](evals/datasets/guard.yaml) |
-| R4, secret redaction | 61 messages, and the 398 chunks of the documentation | 0 of 55 secrets leaked; 21/21 negative cases intact; 0 redactions in the chunks | met | [secrets_report.md](data/secrets_report.md) |
+| R4, secret redaction | 62 messages, and the 398 chunks of the documentation | 0 of 57 secrets leaked; 21/21 negative cases intact; 0 redactions in the chunks | met | [secrets_report.md](data/secrets_report.md) |
 | Step 1c, pasted content | 44 messages | recall 39/41 blocks, precision 39/39; 8/8 typed messages untouched | met | [pasted.yaml](evals/datasets/pasted.yaml) |
 | Output guard | 87 LLM outputs written by hand | 87/87 exact; 0 L2 or L3 commands visible; 22/22 negative cases untouched | met | [guard_report.md](data/guard_report.md) |
 | Confirmation of L2 commands | 33 scenarios, and 3000 random conversations | 33/33 scenarios exact; 0 improper releases in 25410 messages, 1120 proper ones; 0 broken invariants | met | [confirmations.yaml](evals/datasets/confirmations.yaml) |
@@ -123,7 +125,7 @@ and how much it invents where the code can't see it (metric 12). Those are measu
 | Precondition of metric 11 | 14 scenarios across sessions, with and without a purge | 14/14 load exactly the labeled facts and incidents; 14/14 exact in every turn | met | [cross_session.yaml](evals/datasets/cross_session.yaml) |
 | Barrier of metric 12 | 11 traps, with an LLM scripted to invent | 0 inventions got through in 19 attempts; 11/11 traps exact in every turn | met | [memory_traps.yaml](evals/datasets/memory_traps.yaml) |
 | Two tabs at the same moment | 25 rounds of each race | two confirmations save the incident once in 25/25; a slow question never writes it back in 25/25; another user gets nothing in 25/25 | met | [test_memory_races.py](tests/test_memory_races.py) |
-| Secrets and forgotten texts on the disk | the bytes of the database, its WAL and its index, after 399 turns with a secret | 0 of 55 seeded secrets found; 0 of 12 forgotten texts found after `/forget all` and `/end`, or a purge | met | [test_memory_bytes.py](tests/test_memory_bytes.py) |
+| Secrets and forgotten texts on the disk | the bytes of the database, its WAL and its index, after 409 turns with a secret | 0 of 57 seeded secrets found; 0 of 12 forgotten texts found after `/forget all` and `/end`, or a purge | met | [test_memory_bytes.py](tests/test_memory_bytes.py) |
 <!-- /memory-report -->
 
 These are dev split numbers too, from the same command and the same [report](data/rules_report.md). What the

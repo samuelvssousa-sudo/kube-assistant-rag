@@ -1,6 +1,7 @@
 # Local environment
 .venv/
 *.env
+chaves.env
 .env
 
 # Python bytecode and tool caches

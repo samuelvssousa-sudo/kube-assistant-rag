@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from kube_assistant.evals import guard_report, rules_report, secrets_report
+from kube_assistant.evals.commands import CommandRun
 from kube_assistant.ingestion import cli as ingestion
 from kube_assistant.retrieval import cli as retrieval
 
@@ -83,6 +84,24 @@ def test_a_changed_report_is_found(rows: list[rules_report.Row]) -> None:
     report = rules_report.render(rows)
     assert differences(report.replace("87/87 exact", "86/87 exact"), report)
     assert differences(report + "more\n", report)
+
+
+def _run_of_2b(**more: object) -> CommandRun:
+    return CommandRun.model_validate({
+        "milestone": "v0.1", "run_at": "2026-01-05T00:00:00Z", "commit": "a" * 40, "golden_set_sha256": "x", "rules_sha256": "x",
+        "burned_cases": 0, "failed": (), "right": {"L2": {"count": 2, "of": 3}}, "below": {}, "above": {}, "accepted_cost": 0,
+        "wrong": (), "relabel_waiver": None, **more})
+
+
+def test_metric_2b_is_never_shown_without_what_its_labels_are_worth() -> None:
+    """Decision D75, and the measure of K35."""
+    (pending,) = rules_report.metric_2b([])
+    assert "not run yet" in pending and "K35" in pending
+    waived, checked = rules_report.metric_2b([_run_of_2b(relabel_waiver="nobody yet", below={"L3 -> L2": 1}),
+                                              _run_of_2b(milestone="v0.5")])[-2:]
+    assert "v0.1" in waived and "1 of 3 below their level (L3 -> L2: 1); **with a reservation**" in waived
+    assert "K35" in waived and '"nobody yet"' in waived
+    assert "v0.5" in checked and "0 of 3 below" in checked and "reservation" not in checked
 
 
 @pytest.fixture

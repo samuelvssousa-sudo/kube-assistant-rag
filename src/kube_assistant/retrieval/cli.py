@@ -20,7 +20,6 @@ the one place in retrieval/ that may import evals/.
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -38,7 +37,7 @@ CHUNKS_PATH = Path("data/chunks.jsonl")
 INDEX_DIR = Path("data/index")
 GOLDEN_SET_PATH = Path("evals/datasets/retrieval.yaml")
 REVIEWS_PATH = Path("evals/datasets/retrieval_reviews.yaml")
-TEST_RUNS_PATH = Path("evals/test_runs.jsonl")
+TEST_RUNS_PATH = Path("evals/test_runs.jsonl")                  # the TEST_RUNS of evals/milestones.py
 REPORT_PATH = Path("data/retrieval_report.md")
 # Experiment D12 (a).
 SPLIT_CHUNKS_PATH = Path("data/experiments/chunks-split-long-code.jsonl")
@@ -186,13 +185,10 @@ def _print_metrics(settings: RetrievalSettings, outcomes: list, latencies: list[
 
 def _check_milestone(root: Path, milestone: str) -> str:
     """The commit to record, or an error if the test split can't run now."""
-    from kube_assistant.evals.milestones import MILESTONE_PATTERN, MilestoneError, check_can_run, clean_commit
+    from kube_assistant.evals.milestones import MilestoneError, milestone_commit
 
-    if not re.match(MILESTONE_PATTERN, milestone):
-        raise EvaluationError(f"{milestone!r} is not a milestone: use the form v0.5")
     try:
-        check_can_run(milestone, root / TEST_RUNS_PATH)
-        return clean_commit(root)
+        return milestone_commit(root, milestone)
     except MilestoneError as error:
         raise EvaluationError(str(error)) from error
 

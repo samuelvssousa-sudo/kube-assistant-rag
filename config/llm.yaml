@@ -1,0 +1,22 @@
+# The LLM that writes the answers (docs/02-architecture.md §2, D68). Changing the provider or the model is a change
+# here and in llm/, and nowhere else.
+#
+# NO KEY GOES IN THIS FILE, nor in any other file of git: `api_key_env` is the NAME of the environment variable that
+# has it, and only llm/ reads that variable, when it makes a call. The loader refuses the file if R4 finds a secret in it.
+
+version: 1
+provider: fake                          # the list is closed; a real provider comes with its adapter in llm/
+model: fake-1
+temperature: 0.0
+max_output_tokens: 1500
+# One call, and all of it with its retries (architecture §3.7). The worst case must fit in the total:
+# timeout_seconds x (retries + 1), and the waits between them, which double: 18 x 3 + 1 + 2 = 57.
+timeout_seconds: 18
+total_budget_seconds: 60
+retries: 2                              # of transport errors only
+backoff_base_seconds: 1.0
+api_key_env: KUBE_ASSISTANT_LLM_KEY
+pricing:                                # USD per million tokens, for the cost in the trace
+  input_per_mtok: 0.0
+  output_per_mtok: 0.0
+run_budget_usd: 2.00                    # an evaluation run stops before it costs more
