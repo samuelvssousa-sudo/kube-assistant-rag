@@ -70,4 +70,4 @@ Each number above belongs to these files. A set is identified by its git blob:
 | [cross_session.yaml](../evals/datasets/cross_session.yaml) | 14 | 5 | `9d423009c56e404297c734d5f0b1e3deb767257d` |
 | [memory_traps.yaml](../evals/datasets/memory_traps.yaml) | 11 | 4 | `ab61be91ca2cab8810282583ce5b0869cefef0e1` |
 
-**Second, blind labeling of R1 test commands** ([commands_relabel.yaml](../evals/datasets/commands_relabel.yaml)): pending: 30 commands drawn, to label on another day.
+**Second, blind labeling of R1 test commands**, by a new instance of a Claude model, as the first one was, and not by a person ([commands_relabel.yaml](../evals/datasets/commands_relabel.yaml)): 30/30 commands got the same level.

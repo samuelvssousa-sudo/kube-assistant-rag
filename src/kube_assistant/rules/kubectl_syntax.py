@@ -44,6 +44,7 @@ COMMAND_VALUE_FLAGS = GLOBAL_VALUE_FLAGS | frozenset({
     "--field-selector", "--replicas", "--grace-period", "--timeout", "--type", "--sort-by",
     "--since", "--since-time", "--tail", "--image", "-L", "--label-columns", "--template",
     "--current-replicas", "--resource-version", "--pod-running-timeout", "--field-manager",
+    "--clusterrole", "--role", "--verb", "--resource", "--duration",
 })
 # `--dry-run` and `--cascade` have an optional value: kubectl reads `--dry-run client` as a bare
 # `--dry-run` followed by the positional `client`. Treating them as boolean matches kubectl.

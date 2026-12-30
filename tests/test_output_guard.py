@@ -282,3 +282,20 @@ def test_the_same_command_twice_keeps_each_purpose(rules: RuleSet) -> None:
 @pytest.mark.parametrize("command", ["kubectl create token bot -n shop", "kubectl create -n shop token bot"])
 def test_the_warning_of_a_token_names_its_account(command: str) -> None:
     assert impact(command, load_rules(ROOT / "config" / "rules.yaml")) == "create token `bot` in namespace `shop`"
+
+
+@pytest.mark.parametrize("command, warning", [
+    ("kubectl create rolebinding x --clusterrole=cluster-admin --user=me -n prod",
+     "create rolebinding `x` in namespace `prod`, with `--clusterrole=cluster-admin`"),
+    ("kubectl create rolebinding x --clusterrole cluster-admin -n prod",             # the value is not another name
+     "create rolebinding `x` in namespace `prod`, with `--clusterrole=cluster-admin`"),
+    ("kubectl create rolebinding x --role=owner", "create rolebinding `x` in the current namespace, with `--role=owner`"),
+    ("kubectl create role r --verb '*' --resource=secrets,pods",
+     "create role `r` in the current namespace, with `--verb=*`, `--resource=secrets,pods`"),
+    ("kubectl create --duration 8760h token bot", "create token `bot` in the current namespace, with `--duration=8760h`"),
+])
+def test_the_warning_says_what_access_is_given(command: str, warning: str) -> None:
+    """Decision D71: nobody confirms `cluster-admin` without reading it."""
+    rules = load_rules(ROOT / "config" / "rules.yaml")
+    assert classify(command, rules).level is RiskLevel.L2
+    assert impact(command, rules) == warning

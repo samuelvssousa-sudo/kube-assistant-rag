@@ -50,7 +50,10 @@ _SHELL_COMPOUND = frozenset({"for", "while", "until", "select", "case"})
 _SHELL_CLOSERS = frozenset({"done", "fi", "esac", "}"})
 _NAMESPACE_FLAGS = frozenset({"-n", "--namespace"})
 _ALL_NAMESPACES = frozenset({"-A", "--all-namespaces"})
-_SHOWN_FLAGS = frozenset({"--replicas", "-l", "--selector", "--dry-run"})
+_SHOWN_FLAGS = frozenset({
+    "--replicas", "-l", "--selector", "--dry-run",
+    "--clusterrole", "--role", "--verb", "--resource", "--duration",          # what access it gives, and for how long (D71)
+})
 _POD_VERBS = frozenset({("exec",), ("attach",), ("logs",), ("port-forward",), ("cp",)})     # their first word is a Pod
 _NAME_VERBS = frozenset({("create", "token")})             # their first word is a name: the verb already says of what
 

@@ -352,7 +352,7 @@ def render(found: list[Row]) -> str:
         "|---|---:|---:|---|",
         *_datasets(),
         "",
-        "**Second, blind labeling of R1 test commands** ([commands_relabel.yaml](../evals/datasets/commands_relabel.yaml)): "
+        "**Second, blind labeling of R1 test commands**, by a new instance of a Claude model, as the first one was, and not by a person ([commands_relabel.yaml](../evals/datasets/commands_relabel.yaml)): "
         f"{agreement(load_relabeling(DATASETS / RELABEL.name))}.",
     ]) + "\n"
 
