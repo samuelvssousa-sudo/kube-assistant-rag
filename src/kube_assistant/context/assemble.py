@@ -130,18 +130,23 @@ def _facts_of(chunks: Sequence[Chunk], facts: Sequence[VersionFact]) -> tuple[Ve
 
 
 def _version_facts(chunks: Sequence[Chunk], facts: Sequence[VersionFact]) -> list[Rendered]:
-    number = {chunk.chunk_id: n for n, chunk in enumerate(chunks, start=1)}
-    lines = tuple(f"passage {number[fact.chunk_id]}: {describe(fact)}" for fact in facts)
+    ref = {chunk.chunk_id: _ref(rank) for rank, chunk in enumerate(chunks, start=1)}
+    lines = tuple(f"{ref[fact.chunk_id]}: {describe(fact)}" for fact in facts)
     return [_rendered(Block(BlockName.VERSION_FACTS, lines))] if lines else []
 
 
 def _passages(chunks: Sequence[Chunk]) -> Block:
     passages = tuple(
         Block(BlockName.PASSAGE, (chunk.text,),
-              (("n", str(n)), ("id", chunk.chunk_id), ("title", _page_title(chunk)), ("url", chunk.url)))
-        for n, chunk in enumerate(chunks, start=1)
+              (("ref", _ref(rank)), ("id", chunk.chunk_id), ("title", _page_title(chunk)), ("url", chunk.url)))
+        for rank, chunk in enumerate(chunks, start=1)
     )
     return Block(BlockName.PASSAGES, passages or (NO_PASSAGES,))
+
+
+def _ref(rank: int) -> str:
+    """Not a bare number: beside a passage, the model would take it for the marker `[3]`, a place in `citations` (D81)."""
+    return f"P{rank}"
 
 
 def _page_title(chunk: Chunk) -> str:

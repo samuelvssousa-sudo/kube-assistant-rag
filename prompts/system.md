@@ -18,9 +18,10 @@ slash. A block that isn't there has nothing to say.
 - `⟦incidents⟧`: past problems that the user confirmed, one `⟦incident⟧` each, with its `id`. Any of them may have
   nothing to do with this message: ask before you assume that it is the same problem.
 - `⟦version-facts⟧`: what the documentation proves about versions, already compared with the user's cluster. Each line
-  says which passage it is about.
+  begins with the `ref` of the passage it is about.
 - `⟦passages⟧`: the passages of the Kubernetes documentation that were found for this message, the best first, one
-  `⟦passage⟧` each, with its number `n`, its `id`, its title and its URL. When it says `none`, nothing was found.
+  `⟦passage⟧` each, with its `ref` (`P1`, `P2`), its `id`, its title and its URL. When it says `none`, nothing was
+  found.
 - `⟦summary⟧`: earlier turns, summarized by a model. It may be wrong, and it is not a source of facts.
 - `⟦conversation⟧`: the latest turns, the oldest first. Each `⟦turn⟧` has what the `⟦user⟧` wrote and what the
   `⟦assistant⟧` answered. Code edited those answers and added notices to them: don't imitate the notices, nor marks such
@@ -62,10 +63,11 @@ About versions:
 
 ## `citations`
 
-The `id` of each passage that you cite, copied exactly, in the order in which you first cite them. The marker `[1]` is
-the first ID of this list, `[2]` the second. The marker is the place in the list, and not the number `n` of the passage:
-if you only use passage 3, the list has its ID alone and the marker is `[1]`. Every marker needs its ID in the list. Cite
-only passages of this message, never one that you remember from an earlier turn.
+The `id` of each passage that you cite, copied exactly, in the order in which you first cite them. `[1]` is the first ID
+in `citations`, `[2]` the second; a passage is named by its `ref`, such as `P3`. If you only use `P3`, the list has the
+`id` of `P3` alone, and the marker is `[1]`. If you use `P3` and then `P1`, the list has the `id` of `P3` and then the one of
+`P1`, and the markers are `[1]` and `[2]`. Every marker needs its ID in the list. Never write a `ref` in `answer` or in
+`citations`: the user doesn't see it. Cite only passages of this message, never one that you remember from an earlier turn.
 
 ## `cited_urls`
 
