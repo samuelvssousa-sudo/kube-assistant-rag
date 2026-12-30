@@ -222,3 +222,13 @@ What `memory/` doesn't do, in the same form and with the same numbering. They ar
 | **K30** | Guard | A made-up fact about the cluster, told and not saved: *"Your cluster is on 1.30."* The guard removes it as `v1.30` or `Kubernetes 1.30`, and doesn't see a bare number. | A bare number is not a version claim, because applications have versions too (§3.2 of the architecture). It is not stored: the provenance check refuses it. | `tests/test_known_limits.py`; metric 12, judged | A bare version in a sentence that says *your cluster*, compared with the profile |
 | **K31** | Store | `turns`, `user_messages` and `profile_sources` give the messages of a session to whoever has its ID, and don't ask for the user. | Each turn asks `session` and `load_turn` first, which do, and every write does ([D63](02-architecture.md#8-open-decisions)). | `tests/test_known_limits.py` | The user in those reads too |
 | **K32** | Disk | Copies outside the three files of the database: a backup, a snapshot of the disk, the blocks that the file system or an SSD freed. | The code only reaches its own files. | Not measured: it depends on the computer | Encrypting the disk |
+
+## Known limits of the LLM layer
+
+What `llm/` doesn't do, in the same form and with the same numbering ([D76 to D79](02-architecture.md#8-open-decisions)).
+
+| | Part | What passes, or is wrong | Why it is accepted | Measured | What would fix it |
+|---|---|---|---|---|---|
+| **K36** | Budget | The cost before a call is an estimate: a run can refuse a call that would fit, and a text with more than one token for each 3 bytes can cost a little more than the budget. | It only has to stop a run in time, and it counts all of `max_output_tokens`, which an answer rarely uses. | `tests/test_known_limits.py` | The provider's own count of tokens, before the call |
+| **K37** | Deadline | A transport that ignores its timeout goes past the 60 s: the client waits for it. | Interrupting a call from outside needs a thread that nobody can stop. The client gives each call the time that is left. | `tests/test_known_limits.py`; metric 14 | A test of the timeout for the transport of each provider |
+| **K38** | Trace, recordings | A secret that R4 doesn't know stays in the excerpt of an invalid output, and in a recording. | They have the limits of R4 (K8 to K12). The messages went through step 1, a trace stays local, and a recording is read in the review before it is in git. | `tests/test_known_limits.py`; [evaluation §5](03-evaluation.md#5-compliance-requirements) | The same as K8 to K12 |

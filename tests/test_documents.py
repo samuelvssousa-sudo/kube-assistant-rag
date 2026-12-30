@@ -32,6 +32,7 @@ DECISION_ROWS = re.compile(r"^\| \*\*D(\d+)\*\* \|", re.MULTILINE)
 
 # Written about before they exist, or not in git. Each leaves the list when it stops being true.
 PLANNED = {
+    "evals/cassettes/": "the first recording of a real provider writes it",
     "evals/reports/*.md": "comes with the eval runner",
     "evals/reports/ablation.md": "v0.5",
     "evals/reports/v0.1.md": "v0.1",
@@ -113,7 +114,7 @@ CODE_WORDS = set(re.findall(r"\w+", "\n".join(text for name, text in CODE.items(
 NOT_OURS = {
     "ClusterIssuer", "SecretAccessKey", "aws_secret_access_key", "github_pat_",         # of Kubernetes and the clouds
     "inc_0003", "save_profile",                                                         # an example of an ID, and a name not chosen
-    "latency_ms",                                                                       # of the trace, not built yet
+    "raw_output",                                                                       # of the trace of the turn, not built yet
 }
 MODULES = sorted(f"{package}/{path.stem}" for package in ("rules", "memory")
                  for path in (ROOT / "src" / "kube_assistant" / package).glob("[a-z]*.py"))

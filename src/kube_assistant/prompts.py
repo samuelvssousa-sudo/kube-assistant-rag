@@ -16,6 +16,7 @@ from typing import Literal
 import yaml
 from pydantic import ConfigDict, Field, ValidationError
 
+from kube_assistant.schemas.llm import Purpose
 from kube_assistant.schemas.llm_output import LLMOutput
 from kube_assistant.strict_model import StrictModel
 from kube_assistant.yaml_files import InvalidFileError
@@ -26,7 +27,6 @@ SCHEMAS: dict[str, type] = {"LLMOutput": LLMOutput, "str": str}
 _NAME = re.compile(r"[a-z][a-z0-9_-]*")
 _FILE = re.compile(r"---\n(?P<header>.*?)\n---\n(?P<text>.*)", re.DOTALL)
 
-Purpose = Literal["answer", "summary", "judge"]
 Status = Literal["draft", "ready"]
 
 
