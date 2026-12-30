@@ -1,24 +1,24 @@
 """The scenarios of one session (``evals/datasets/sessions.yaml``), and any other conversation that a test makes.
 
-``Player.say`` is one turn of ``memory_harness.play_turn``, with a short way to say what the LLM proposes, and with
+``Player.say`` is one turn of ``turns.play_turn``, through the orchestrator, with a short way to say what the LLM proposes, and with
 always the same tokens.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import count
 
-from kube_assistant.evals.memory_harness import Ids, ScriptedLLM, play_turn
-from kube_assistant.evals.session_cases import Diagnosis, SessionCase, SessionStep
+from kube_assistant.evals.session_cases import CommandCase, Diagnosis, SessionCase, SessionStep
 from kube_assistant.evals.sessions import START
+from kube_assistant.evals.turns import Sent, counted_ids, play_turn
 from kube_assistant.memory import Commit, MemorySettings, MemoryStore, Summarize
 from kube_assistant.rules import RuleSet, SecretPatterns
 from kube_assistant.schemas.llm_output import IncidentCandidate, LLMOutput, ProfileCandidate, ProposedCommand
-from kube_assistant.schemas.memory import Summary, Turn, TurnContext
-from kube_assistant.schemas.memory_trace import MemoryWrites
+from kube_assistant.schemas.memory import Summary, Turn
+from kube_assistant.schemas.turn_trace import TurnTrace
 
 HELD_TOKEN, INCIDENT_TOKEN = "7f3a", "1c1d"
 _HELD = ProposedCommand(command="kubectl delete pod web-7d4", purpose="")
@@ -39,8 +39,9 @@ class Said:
 
     commit: Commit | None = None
     reply: str | None = None                # made by the code; None: the LLM answered
-    context: TurnContext | None = None      # of a turn that reached the LLM
-    writes: MemoryWrites | None = None
+    sent: Sent | None = None                # what the LLM was given of the memory; None: it wasn't asked
+    trace: TurnTrace | None = None
+    summarized: tuple[int, ...] = ()        # the turns that the summary was asked for
 
 
 class Player:
@@ -59,13 +60,29 @@ class Player:
                 root_cause="the memory limit is too low", fix=None, evidence=diagnoses.evidence))
         output = LLMOutput(answer="OK.", citations=(), cited_urls=(), commands=(_HELD,) if holds else (), coverage="full",
                            memory_candidates=candidates, incident_refs=())
-        ids = Ids(message=lambda: f"m{next(self._messages)}", action=lambda: f"act-{next(self._actions)}",
-                  token=lambda: HELD_TOKEN if holds else INCIDENT_TOKEN, incident=lambda: f"inc_{INCIDENT_TOKEN * 2}")
-        played = play_turn(self.store, session, user, text, now, llm=ScriptedLLM(output, summarize), ids=ids,
-                           settings=self.settings, rules=self.rules, patterns=self.patterns)
-        if played.preprocess is None:
+        ids = replace(
+            counted_ids(), message_id=lambda: f"m{next(self._messages)}", action_id=lambda: f"act-{next(self._actions)}",
+            token=lambda: HELD_TOKEN if holds else INCIDENT_TOKEN, incident_id=lambda: f"inc_{INCIDENT_TOKEN * 2}")
+        asked: list[int] = []
+
+        def recorded(previous: Summary | None, turns: Sequence[Turn]) -> str:
+            asked.extend(turn.number for turn in turns)
+            return summarize(previous, turns)
+
+        played = play_turn(self.store, session, user, text, now, output=output, summarize=recorded, ids=ids,
+                           memory=self.settings, rules=self.rules, patterns=self.patterns)
+        if not played.found:
             return Said()
-        return Said(played.commit, played.shown if played.context is None else None, played.context, played.writes)
+        return Said(played.commit, None if played.sent else played.shown, played.sent, played.trace, tuple(asked))
+
+
+def reads_as_labeled(case: CommandCase, player: Player, session: str) -> bool:
+    """One message of ``session_commands.yaml`` in a whole turn: the command it is, and whether it reached the model."""
+    player.store.open_session(session, "ana", START)
+    said = player.say(session, "ana", case.message, START)
+    confirms = said.trace.preprocess.confirmation.outcome != "proceed"
+    expected = case.expected.kind if case.expected else None
+    return said.trace.preprocess.command == expected and (said.sent is None) == (confirms or expected is not None)
 
 
 def problems(case: SessionCase, player: Player) -> list[str]:
@@ -89,13 +106,13 @@ def problems(case: SessionCase, player: Player) -> list[str]:
 def _wrong(step: SessionStep, said: Said, store: MemoryStore, now: datetime) -> list[str]:
     if said.commit is None or step.gone:
         return [] if said.commit is None and step.gone else [f"gone: {said.commit is None}"]
-    context, got, labeled = said.context, {"commit": said.commit}, {"commit": Commit.COMMITTED}
-    if context is not None:
+    sent, got, labeled = said.sent, {"commit": said.commit}, {"commit": Commit.COMMITTED}
+    if sent is not None:
         got |= {
-            "window": tuple(turn.number for turn in (*context.window[:1], *context.window[-1:])),
-            "summary": context.trace.summary_through_turn,
-            "profile": {fact.key: fact.value for fact in context.profile},
-            "incidents": tuple(each.service for each in context.incidents),
+            "window": tuple(number for number, _ in (*sent.window[:1], *sent.window[-1:])),
+            "summary": said.trace.memory_loaded.summary_through_turn,
+            "profile": sent.profile,
+            "incidents": tuple(service for _, service in sent.incidents),
         }
     labeled |= {name: value for name in ("window", "summary", "profile", "incidents")
                 if (value := getattr(step, name)) is not None}

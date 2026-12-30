@@ -10,8 +10,8 @@ from memory_helpers import PATTERNS, ROOT, RULES, SECOND, START, DiesAt, candida
 from pydantic import ValidationError
 from timing import GROWTH_BOUND, growth
 
-from kube_assistant.evals.session_cases import Diagnosis, SessionTag, load_session_cases
-from kube_assistant.evals.session_runs import Player, listed, problems, unavailable
+from kube_assistant.evals.session_cases import Diagnosis, SessionTag, load_command_cases, load_session_cases
+from kube_assistant.evals.session_runs import Player, listed, problems, reads_as_labeled, unavailable
 from kube_assistant.memory import (
     Commit,
     MemoryStore,
@@ -84,6 +84,11 @@ def test_a_broken_scenario_names_the_problem(tmp_path: Path, step: str, reason: 
 @pytest.mark.parametrize("case", DATASET.split("dev"), ids=lambda case: case.id)
 def test_dev_case(store: MemoryStore, case) -> None:
     assert problems(case, Player(store, SETTINGS, RULES, PATTERNS)) == []
+
+
+def test_every_command_of_dev_is_read_as_labeled_in_a_whole_turn(store: MemoryStore) -> None:
+    player, cases = Player(store, SETTINGS, RULES, PATTERNS), load_command_cases(ROOT / "evals" / "datasets" / "session_commands.yaml")
+    assert [case.id for case in cases.split("dev") if not reads_as_labeled(case, player, case.id)] == []
 
 
 # --- the commands in the store (D58) ----------------------------------------------------------------------------
@@ -286,7 +291,7 @@ def test_a_failed_call_is_traced_without_its_message(store: MemoryStore, player:
         player.say("s1", "ana", "q", START + number * SECOND)
     said = player.say("s1", "ana", "q", START + MINUTE, summarize=unavailable)
     assert said.commit is Commit.COMMITTED                  # the turn goes on
-    assert said.writes.summary.model_dump() == {"status": "stale", "through_turn": 0, "error": "ConnectionError"}
+    assert said.trace.memory_writes.summary.model_dump() == {"status": "stale", "through_turn": 0, "error": "ConnectionError"}
 
 
 def test_a_secret_in_a_summary_is_redacted_before_the_cut() -> None:
@@ -352,17 +357,17 @@ def test_the_trace_says_what_was_loaded_and_written_and_has_no_text(store: Memor
         player.say("s1", "ana", "/memory", START),
         *(player.say("s1", "ana", mark, START, summarize=lambda *_: mark) for _ in range(4)),
     ]
-    assert said[0].writes == MemoryWrites(
+    assert said[0].trace.memory_writes == MemoryWrites(
         commit="committed", accepted=("cluster_version",), rejected=({"key": "cloud_provider", "reason": "not_stated"},),
         summary=SummaryTrace(status="current", through_turn=0))
-    assert said[1].writes.incident_offered == said[2].writes.incident_saved == "inc_1c1d1c1d"
-    assert said[2].writes.summary is None and said[3].writes.incidents_rejected == ("evidence_not_stated",)
-    assert said[4].writes == MemoryWrites(commit="committed")
-    assert said[8].context.trace == MemoryLoaded(
+    assert said[1].trace.memory_writes.incident_offered == said[2].trace.memory_writes.incident_saved == "inc_1c1d1c1d"
+    assert said[2].trace.memory_writes.summary is None and said[3].trace.memory_writes.incidents_rejected == ("evidence_not_stated",)
+    assert said[4].trace.memory_writes == MemoryWrites(commit="committed")
+    assert said[8].trace.memory_loaded == MemoryLoaded(
         profile_keys=("cluster_version",), incident_ids=("inc_1c1d1c1d",), window_turns=6, summary_through_turn=2,
         summary_age=6, unsummarized_turns=0)
     for each in said:
-        for trace in (each.writes, each.context and each.context.trace):
+        for trace in (each.trace.memory_writes, each.trace.memory_loaded):
             assert trace is None or mark not in trace.model_dump_json()
             assert trace is None or type(trace).model_validate_json(trace.model_dump_json()) == trace
 
@@ -411,19 +416,19 @@ def test_what_must_hold_in_any_conversation(store: MemoryStore) -> None:
                 assert store.session(session, "ana", now) is None
                 seen["ended"] += 1
                 break
-            if context := said.context:
-                window = [each.number for each in context.window]
+            if said.sent:
+                window = [number for number, _ in said.sent.window]
                 assert window == list(range(max(1, stored - 5), stored + 1))            # exactly the last 6
                 assert covered < min(window, default=1)                                 # never one of the window
                 behind = max(0, stored - 6 - covered)
-                assert context.trace.unsummarized_turns == behind
-                assert [each.number for each in context.falling_out] == list(range(covered + 1, stored + 2 - 6))[:6]
+                assert said.trace.memory_loaded.unsummarized_turns == behind
+                assert list(said.summarized) == list(range(covered + 1, stored + 2 - 6))[:6]
                 seen["behind the window"] += behind > 0
             stored, updated = stored + 1, now
-            if said.context and not fails and stored - 6 > covered:
+            if said.sent and not fails and stored - 6 > covered:
                 seen["caught up"] += stored - 6 - covered > 1
                 covered = min(stored - 6, covered + 6)
-            seen["failed"] += fails and said.context is not None and stored - 6 > covered
+            seen["failed"] += fails and said.sent is not None and stored - 6 > covered
             summary = store.session(session, "ana", now).summary
             assert (0, "") == (covered, "") if summary is None else (
                 (summary.through_turn, summary.text) == (covered, " ".join(f"T{each}" for each in range(1, covered + 1))))

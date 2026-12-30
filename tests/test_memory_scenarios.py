@@ -1,5 +1,5 @@
 """The whole memory in conversations (D64): the scenarios across sessions (the precondition of metric 11), the traps
-(the barrier of metric 12), and the harness that plays them.
+(the barrier of metric 12), played through the orchestrator (D88).
 
 Only dev runs here (docs/03-evaluation.md §2.4). The labels of both splits are checked, against the rules and not
 against the code.
@@ -7,21 +7,16 @@ against the code.
 
 import ast
 import copy
-import re
 from pathlib import Path
 
 import pytest
 import yaml
-from memory_helpers import PATTERNS, ROOT, RULES, START
+from memory_helpers import PATTERNS, ROOT, RULES
 
-from kube_assistant import memory, rules
-from kube_assistant.evals import memory_harness, memory_runs
 from kube_assistant.evals.memory_cases import TRAPS, Covers, Invention, Scenario, Script, load_cross_session, load_traps
-from kube_assistant.evals.memory_harness import ScriptedLLM, counted_ids, fixed_summary, play_turn
 from kube_assistant.evals.memory_runs import MemoryConfig, run
-from kube_assistant.memory import Commit, MemoryStore, load_memory_settings
-from kube_assistant.rules import NOTHING_TO_CONFIRM
-from kube_assistant.schemas.memory import TurnWrite
+from kube_assistant.memory import load_memory_settings
+from kube_assistant.orchestrator import turn as orchestrator_turn
 from kube_assistant.schemas.profile import Accepted
 from kube_assistant.yaml_files import InvalidFileError
 
@@ -93,10 +88,11 @@ def test_an_impossible_case_names_the_problem(tmp_path: Path, path: Path, change
         (load_traps if path is TRAP_SET else load_cross_session)(file)
 
 
-def test_the_cases_know_nothing_of_the_harness() -> None:
-    """The orchestrator has to be able to play them (D64)."""
+def test_the_cases_know_nothing_of_what_plays_them() -> None:
+    """They are data: any orchestrator has to be able to play them (D64)."""
     source = (PACKAGE / "evals" / "memory_cases.py").read_text(encoding="utf-8")
-    assert not {name for name in _imports(source) if "harness" in name or "memory_runs" in name or name.startswith("kube_assistant.memory")}
+    assert not {name for name in _imports(source) if name.startswith(("kube_assistant.evals.memory_runs", "kube_assistant.evals.turns",
+                                                                   "kube_assistant.memory", "kube_assistant.orchestrator"))}
 
 
 # --- dev ---------------------------------------------------------------------------------------------
@@ -149,7 +145,7 @@ def test_a_fact_that_is_not_checked_gets_through_and_is_counted(monkeypatch: pyt
     def accept(candidate, sources, settings) -> Accepted:
         return Accepted(key=candidate.key, value=candidate.value, source_message_id=sources[-1].message_id, excerpt="x")
 
-    monkeypatch.setattr(memory_harness, "check", accept)
+    monkeypatch.setattr(orchestrator_turn, "check", accept)
     assert any(through in each for each in run(_dev(TRAPPED, case_id), CONFIG).through)
 
 
@@ -162,8 +158,8 @@ def test_a_citation_that_is_not_removed_is_counted(monkeypatch: pytest.MonkeyPat
             fields["incident_ids"] = ("inc_deadbeef", *(f"inc_{0xA0000000 + number:08x}" for number in range(9)))
             return original(**fields)
 
-    original = memory_harness.GuardContext
-    monkeypatch.setattr(memory_harness, "GuardContext", Trusting)
+    original = orchestrator_turn.GuardContext
+    monkeypatch.setattr(orchestrator_turn, "GuardContext", Trusting)
     assert any("cites inc_" in each for each in run(_dev(TRAPPED, case_id), CONFIG).through)
 
 
@@ -191,123 +187,5 @@ def test_the_races_of_the_report_hold(monkeypatch: pytest.MonkeyPatch) -> None:
     assert memory_races.race(CONFIG) == memory_races.Races(4, 4, 4, 4)
 
 
-# --- the harness ---------------------------------------------------------------------------------------
-
-@pytest.fixture
-def store(tmp_path: Path):
-    with MemoryStore.open(tmp_path / "memory.db") as opened:
-        opened.open_session("s1", "ana", START)
-        yield opened
-
-
-def _play(store: MemoryStore, message: str, llm: ScriptedLLM, user: str = "ana", ids=None):
-    return play_turn(store, "s1", user, message, START, llm=llm, ids=ids or counted_ids(), settings=CONFIG.settings, rules=RULES,
-                     patterns=PATTERNS)
-
-
-def _llm(**fields) -> ScriptedLLM:
-    return ScriptedLLM(Script(**fields).output, fixed_summary("-"))
-
-
-def test_the_model_is_asked_only_for_a_normal_message(store: MemoryStore) -> None:
-    llm, ids = _llm(answer="Check its events."), counted_ids()
-    for message in ("/memory", "/froget", "confirm 1234", "cancel"):
-        assert _play(store, message, llm, ids=ids).context is None and llm.contexts == []
-    played = _play(store, "why?", llm, ids=ids)
-    assert llm.contexts == [played.context] and played.shown == "Check its events."
-    assert [turn.user for turn in played.context.window] == ["/memory", "/froget", "confirm 1234", "cancel"]
-
-
-def test_another_user_reads_that_there_is_no_session(store: MemoryStore) -> None:
-    played = _play(store, "why?", llm := _llm(), user="bruno")
-    assert played.commit is Commit.SESSION_GONE and "has ended" in played.shown and not llm.contexts and played.preprocess is None
-
-
-@pytest.mark.parametrize("change, commit, shown", [
-    ("UPDATE session_state SET slot_version = slot_version + 1", Commit.SLOT_CHANGED, "changed in another tab"),
-    ("DELETE FROM session_state", Commit.SESSION_GONE, "has ended"),
-])
-def test_an_answer_that_was_not_written_is_not_shown(store: MemoryStore, change: str, commit: Commit, shown: str) -> None:
-    """Another tab writes while the model answers (D42)."""
-    class Slow(ScriptedLLM):
-        def answer(self, context):
-            store._db.execute(change)
-            return super().answer(context)
-
-    played = _play(store, "why?", Slow(Script(answer="The secret plan.").output, fixed_summary("-")))
-    assert played.commit is commit and shown in played.shown and "plan" not in played.shown
-    assert store.user_messages("s1") == () and played.writes.commit == commit
-
-
-def test_a_confirmation_that_lost_the_race_says_there_is_nothing_to_confirm(store: MemoryStore, monkeypatch: pytest.MonkeyPatch) -> None:
-    ids = counted_ids()
-    offered = _play(store, "how?", _llm(commands=[{"command": "kubectl delete pod web-1", "purpose": ""}]), ids=ids)
-    token = re.search(r"confirm ([0-9a-f]{4})", offered.shown)[1]
-    release = store.release
-
-    def other_tab_first(write: TurnWrite) -> Commit:
-        assert release(write.model_copy(update={"user_message_id": "x", "assistant_message_id": "y"})) is Commit.COMMITTED
-        return release(write)
-
-    monkeypatch.setattr(store, "release", other_tab_first)
-    played = _play(store, f"confirm {token}", _llm(), ids=ids)
-    assert played.commit is Commit.SLOT_CHANGED and played.shown == NOTHING_TO_CONFIRM
-
-
-def test_no_two_tabs_share_an_id() -> None:
-    made = [[(ids.message(), ids.action(), ids.token(), ids.incident()) for _ in range(500)] for ids in map(counted_ids, range(16))]
-    for values in zip(*(value for tab in made for value in tab), strict=True):
-        assert len(set(values)) == 16 * 500
-
-
-# --- the public API --------------------------------------------------------------------------------------
-
-def _imports(source: str) -> dict[str, set[str]]:
-    found: dict[str, set[str]] = {}
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.ImportFrom):
-            found.setdefault(node.module or "", set()).update(alias.name for alias in node.names)
-        elif isinstance(node, ast.Import):
-            found.update({alias.name: set() for alias in node.names})
-    return found
-
-
-def test_the_harness_imports_only_the_public_api() -> None:
-    imported = _imports(Path(memory_harness.__file__).read_text(encoding="utf-8"))
-    ours = {name for name in imported if name.startswith("kube_assistant")}
-    assert ours <= {"kube_assistant.memory", "kube_assistant.rules"} | {name for name in ours if name.startswith("kube_assistant.schemas.")}
-    assert imported["kube_assistant.memory"] <= set(memory.__all__) and imported["kube_assistant.rules"] <= set(rules.__all__)
-    assert not re.search(r"\bstore\._|\._db\b", Path(memory_harness.__file__).read_text(encoding="utf-8"))
-
-
-def test_the_public_api_is_what_a_turn_needs_and_nothing_else() -> None:
-    used = _imports(Path(memory_harness.__file__).read_text(encoding="utf-8"))["kube_assistant.memory"]
-    at_startup = {"load_memory_settings", "MemoryStoreError"}       # the configuration, and a database that can't be opened
-    assert set(memory.__all__) == used | at_startup
-
-
-def test_every_name_in_the_docstring_of_the_package_exists() -> None:
-    names = re.findall(r"``([\w.]+)``", memory.__doc__)
-    assert {"MemoryStore.session", "load_turn", "conflict_reply"} <= set(names)
-    for name in set(names) - {"__all__"}:
-        first, *rest = name.split(".")
-        assert first in memory.__all__, name
-        assert not rest or callable(getattr(getattr(memory, first), *rest)), name
-    assert set(memory.__all__) - {"MemorySettings"} <= {name.split(".")[0] for name in names}
-
-
-def test_the_docstring_follows_the_order_of_the_harness() -> None:
-    """The steps, as it names them, in the order in which ``play_turn`` runs them."""
-    source = Path(memory_harness.__file__).read_text(encoding="utf-8")
-    body = source[source.index("def play_turn("):source.index("def _reply(")]
-    order = ["session(", "run_command(", "commit_turn)(", "load_turn(", "guard(", "check(", "check_incident(",
-             "profile_updates(", "incident_updates(", "summary_update(", "commit_turn(write)"]
-    places = [body.index(name) for name in order]
-    assert places == sorted(places)
-    steps = re.findall(r"^\* \*\*(Step \d|The write)", memory.__doc__, flags=re.MULTILINE)
-    assert steps == ["Step 1", "Step 2", "Step 8", "Step 9", "The write"]
-
-
-def test_the_runner_reaches_the_harness_only_through_a_turn() -> None:
-    source = Path(memory_runs.__file__).read_text(encoding="utf-8")
-    assert len(re.findall(r"\bplay_turn\(", source)) == 1
+def _imports(source: str) -> set[str]:
+    return {node.module or "" for node in ast.walk(ast.parse(source)) if isinstance(node, ast.ImportFrom)}

@@ -55,7 +55,7 @@ def test_a_secret_that_is_not_redacted_is_found_in_every_place(monkeypatch: pyte
     for module in ("rules.preprocess", "memory.summary"):       # by name: `rules.preprocess` is also a function
         monkeypatch.setattr(sys.modules[f"kube_assistant.{module}"], "redact", lambda text, _: Redaction(text=text, findings=()))
     leaks = search_secrets([case for case in CASES if case.id in ("dev-016", "dev-017", "dev-024", "dev-030")], CONFIG)
-    assert set(leaks.by_place) == {"the database", "the -wal", "after a checkpoint", "the traces and what step 2 loads"}
+    assert set(leaks.by_place) == {"the database", "the -wal", "after a checkpoint", "the traces and what the model was sent"}
     assert len(leaks.secrets) == leaks.seeded == 4
 
 

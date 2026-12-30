@@ -10,14 +10,18 @@ from __future__ import annotations
 
 import random
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from kube_assistant.evals.confirmation_cases import CaseAction, ConfirmationCase
+from kube_assistant.evals.turns import counted_ids, fixed_summary, play_turn
+from kube_assistant.memory import MemorySettings, MemoryStore
+from kube_assistant.rules import RuleSet, SecretPatterns
 from kube_assistant.rules.answer_text import read_answer
 from kube_assistant.rules.confirmation import offer, on_message
 from kube_assistant.rules.guard_notices import reply
 from kube_assistant.schemas.guard import CONFIRMATION_TURNS, HeldCommand, PendingAction
+from kube_assistant.schemas.llm_output import LLMOutput, ProposedCommand
 
 SEED, CONVERSATIONS = 64, 3_000
 START = datetime(2026, 1, 1, tzinfo=UTC)
@@ -52,6 +56,36 @@ def matches(case: ConfirmationCase) -> bool:
         if got != (step.outcome, step.expired_by, step.turns_left):
             return False
     return True
+
+
+def problems_in_turns(
+    case: ConfirmationCase, store: MemoryStore, *, memory: MemorySettings, rules: RuleSet, patterns: SecretPatterns
+) -> list[str]:
+    """The same scenario in whole turns (D88): the model proposes the commands, the guard holds them, and the store keeps
+    them. What is shown after a release must be the commands of the last action, word for word."""
+    ids, found, held = counted_ids(), [], case.action
+    store.open_session("s", "ana", START)
+
+    def say(message: str, after: timedelta, holds: CaseAction | None):  # noqa: ANN202
+        commands = [ProposedCommand(command=each.command, purpose="") for each in holds.commands] if holds else []
+        output = LLMOutput(answer="OK.", citations=(), cited_urls=(), commands=commands, coverage="full",
+                           memory_candidates=(), incident_refs=())
+        return play_turn(store, "s", "ana", message, START + after, output=output, summarize=fixed_summary("-"),
+                         ids=replace(ids, token=lambda: holds.token), memory=memory, rules=rules, patterns=patterns)
+
+    if case.action:
+        say("How do I do it?", timedelta(0), case.action)
+    for number, step in enumerate(case.steps, start=1):
+        played = say(step.message, step.elapsed, step.holds)
+        slot = store.session("s", "ana", START + step.elapsed).slot
+        got = played.trace.preprocess.confirmation.outcome, slot.turns_left if slot else None, played.messages != ()
+        if got != (step.outcome, step.turns_left, step.outcome == "proceed"):
+            found.append(f"step {number}: {got}")
+        released = [each.command for each in held.commands] if step.outcome == "released" else []
+        if step.outcome != "proceed" and shown_commands(played.reply.text) != released:
+            found.append(f"step {number}: shows {played.reply.text!r}")
+        held = step.holds or held
+    return found
 
 
 @dataclass

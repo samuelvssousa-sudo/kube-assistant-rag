@@ -10,8 +10,9 @@ It only suggests commands; it never runs them or connects to a cluster.
 > conversation, and the commands `/memory`, `/forget` and `/end`). What v0.1 needs before the LLM is in
 > place too: a held-out set of commands for the classifier, not run yet, the door to the LLM (`llm/`: retries,
 > deadline, validation, cost), tested with a scripted model, and what the model reads (`context/`: the system
-> prompt, the delimited blocks, the token budget). No provider is connected, and the turn and the chat
-> interface are not built yet, so the assistant can't answer questions for now.
+> prompt, the delimited blocks, the token budget). One function runs a whole turn (`orchestrator/`), with its
+> failures and its trace, also with a scripted model. No provider is connected, and there is no interface, so
+> the assistant can't answer questions for now.
 
 ## Development
 
@@ -112,7 +113,8 @@ The memory keeps the cluster's version and provider, when the user stated them, 
 user confirmed; and, for as long as a session lasts, its conversation.
 
 **Proven, with an LLM scripted to misbehave:** what was saved is loaded in the next session, exactly; no
-invention is stored, nor cited as a past incident; no seeded secret is on the disk; and what was forgotten
+invention is stored, nor cited as a past incident; no seeded secret is on the disk, in a trace or in what
+the model is sent; and what was forgotten
 leaves the disk. **Not proven yet:** that a real LLM uses what was loaded without asking again (metric 11),
 and how much it invents where the code can't see it (metric 12). Those are measured in v0.1.
 

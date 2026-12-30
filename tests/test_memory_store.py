@@ -354,7 +354,7 @@ def test_the_api_is_exactly_what_the_package_exports() -> None:
     assert sorted(memory.__all__) == memory.__all__ == [
         "Commit", "MemorySettings", "MemoryStore", "MemoryStoreError", "Summarize", "check", "check_incident",
         "conflict_reply", "incident_updates", "load_memory_settings", "load_turn", "memory_writes", "profile_updates",
-        "summary_update",
+        "referred_incidents", "summary_update", "without_memory",
     ]
 
 

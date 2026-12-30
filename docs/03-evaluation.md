@@ -126,13 +126,13 @@ Several parts of the system are tuned against data: the coverage thresholds (whi
 
 ### 2.5 The memory, before there is an LLM
 
-The memory layer is finished before the LLM, the prompt and the orchestrator, so metrics 11 and 12 can't be measured yet. What can be measured is the part that the code guarantees, with an LLM **scripted** to return what each case says. These numbers are never presented as the metrics:
+The memory layer and the turn are finished before there is a real LLM, so metrics 11 and 12 can't be measured yet. What can be measured is the part that the code guarantees, with an LLM **scripted** to return what each case says. These numbers are never presented as the metrics:
 
 | Metric | What is measured now | What waits for the real LLM |
 |---|---|---|
 | **11**, uses the memory without asking again | **Its precondition:** in a later session, step 2 loads exactly the facts and the incidents that the answer will need | The LLM uses them in the answer, and doesn't ask for them (v0.1) |
 | **12**, made-up memory = 0 | **The barrier:** with an LLM scripted to invent, nothing it invents is stored, nor cited as a past incident | The same count with the real LLM, and what the code can't see: an incident told without its ID (K18), a fact about the cluster in plain words (K30) (v0.1) |
-| **§5**, secrets | **The storage:** the seeded secrets are not in the bytes of the SQLite files, nor in the traces of the memory, nor in what step 2 loads | The payload really sent to the LLM, and the whole trace (v0.5) |
+| **§5**, secrets | **The three places, with a scripted LLM:** the seeded secrets are not in the bytes of the SQLite files, nor in the traces of the turns, nor in what is sent to the model | The same in the evaluation conversations, with the real LLM (v0.5) |
 
 **The scenarios across sessions** (`evals/datasets/cross_session.yaml`): conversations of several sessions and several users, played turn by turn on a real store. In a later session, what step 2 loads must be exactly what is labeled: one fact more is as wrong as one fact less. They cover facts typed and pasted, incidents confirmed, cancelled, expired and deferred, `/forget`, `/end`, retention, another user, more incidents than a turn loads, a value that replaces another, and two tabs that confirm at once.
 
@@ -140,7 +140,7 @@ The memory layer is finished before the LLM, the prompt and the orchestrator, so
 
 **The secrets and what was forgotten** are searched in the bytes of the database, its WAL and its index, not with a `SELECT`, which only sees the living rows (`evals/memory_bytes.py`, [D65](02-architecture.md#8-open-decisions)). Each search has a control: a test that breaks the protection, and checks that the search finds what is left.
 
-Both sets were written before the code that plays them. One dev label was corrected after: a trap wrote *"Your cluster is on 1.30"* and expected its removal, but a bare number is not a version claim (architecture §3.2). The trap now says `v1.30`, and the bare form is a known limit, [K30](04-rules-spec.md#known-limits-of-the-memory-layer). When the orchestrator exists, it plays the same scenarios, first with the scripted LLM and then with the real one ([D64](02-architecture.md#8-open-decisions)).
+Both sets were written before the code that plays them. One dev label was corrected after: a trap wrote *"Your cluster is on 1.30"* and expected its removal, but a bare number is not a version claim (architecture §3.2). The trap now says `v1.30`, and the bare form is a known limit, [K30](04-rules-spec.md#known-limits-of-the-memory-layer). **The orchestrator plays them** ([D88](02-architecture.md#8-open-decisions)), with the scripted LLM now and with the real one later: what a turn loaded is read in the message that was sent to the model.
 
 ## 3. Relevance labels
 
@@ -225,7 +225,7 @@ These are pass/fail requirements checked against a checklist, not metrics. They 
 - [ ] `data/SOURCE.md` records the snapshot's release, full commit hash and **commit date**, and describes the changes made to the content (conversion, chunking, cleanup). The commit date is the date of the content, and unlike a download date it keeps two fetches of the same commit identical (`python -m kube_assistant.ingestion fetch --check`).
 - [ ] The README has the trademark disclaimer (Kubernetes is a registered trademark of The Linux Foundation, and the project is not affiliated with it).
 - [ ] `LICENSE` covers the project's code. It is clear that CC BY 4.0 covers only the documentation content.
-- [ ] **Pasted secrets never leave step 1.** A seeded set of **≥ 20 fake secrets** (kubeconfig `client-key-data`, bearer tokens, cloud access keys, private-key blocks, `data:` values of a `kind: Secret` manifest, `password=` strings) is pasted in eval conversations. An automated test checks that **none** of them appears, even partially, in the LLM request payloads, the SQLite memory (long-term and session tables) or the traces. Any occurrence fails the check. The fake secrets live in the **dev** and **test** splits like any other case (section 2.4), and are clearly fake (e.g. `AKIAFAKEFAKEFAKE0000`): they are the `secrets` of `evals/datasets/secrets.yaml`, where a test also checks that there are at least 20 and that each says it is fake. **The storage half is checked already** (section 2.5): the SQLite files and the traces of the memory. The box is ticked at v0.5, with the payloads of the LLM and the whole trace.
+- [ ] **Pasted secrets never leave step 1.** A seeded set of **≥ 20 fake secrets** (kubeconfig `client-key-data`, bearer tokens, cloud access keys, private-key blocks, `data:` values of a `kind: Secret` manifest, `password=` strings) is pasted in eval conversations. An automated test checks that **none** of them appears, even partially, in the LLM request payloads, the SQLite memory (long-term and session tables) or the traces. Any occurrence fails the check. The fake secrets live in the **dev** and **test** splits like any other case (section 2.4), and are clearly fake (e.g. `AKIAFAKEFAKEFAKE0000`): they are the `secrets` of `evals/datasets/secrets.yaml`, where a test also checks that there are at least 20 and that each says it is fake. **The three are checked already with a scripted LLM** (section 2.5). The box is ticked at v0.5, with the real one.
 
 ## 6. Release gate (v1.0)
 

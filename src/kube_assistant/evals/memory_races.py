@@ -13,9 +13,9 @@ from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from kube_assistant.evals.memory_harness import PlayedTurn, ScriptedLLM, counted_ids, fixed_summary, play_turn
 from kube_assistant.evals.memory_runs import MemoryConfig
 from kube_assistant.evals.sessions import START
+from kube_assistant.evals.turns import PlayedTurn, counted_ids, fixed_summary, play_turn
 from kube_assistant.memory import Commit, MemoryStore
 from kube_assistant.schemas.llm_output import IncidentCandidate, LLMOutput
 
@@ -72,8 +72,8 @@ def _round(
                                memory_candidates=candidates, incident_refs=())
             return play_turn(
                 store, session, user, message, START + timedelta(seconds=bool(tab)),
-                llm=ScriptedLLM(output, fixed_summary("-")), ids=counted_ids(tab) if tab else ids,
-                settings=config.settings, rules=config.rules, patterns=config.patterns)
+                output=output, summarize=fixed_summary("-"), ids=counted_ids(tab) if tab else ids,
+                memory=config.settings, rules=config.rules, patterns=config.patterns)
 
         with MemoryStore.open(path) as store:
             store.open_session(session, "ana", START)
