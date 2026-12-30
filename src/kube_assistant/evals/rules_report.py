@@ -361,7 +361,7 @@ def render(found: list[Row]) -> str:
         "would be 16), on shapes made to be slow. Times change with the machine, so they are not here: the growth tests",
         "hold them (`tests/test_secrets.py`, `tests/test_pasted.py`, `tests/test_output_guard.py`,",
         "`tests/test_provenance.py`, `tests/test_incidents.py`, `tests/test_session_commands.py`,",
-        "`tests/test_session_memory.py`).",
+        "`tests/test_session_memory.py`, `tests/test_context.py`).",
         "",
         "## Golden sets",
         "",

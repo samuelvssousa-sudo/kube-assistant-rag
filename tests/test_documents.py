@@ -39,7 +39,7 @@ PLANNED = {
     "evals/test_runs.jsonl": "the first test run writes it",
 }
 NOT_IN_GIT = {"data/experiments/", "data/index/", "data/snapshot/files/"}
-PACKAGES = ("rules", "schemas", "evals", "ingestion", "retrieval", "memory", "llm")          # `rules/x.py` is short for src/kube_assistant/...
+PACKAGES = ("rules", "schemas", "evals", "ingestion", "retrieval", "memory", "llm", "context")          # `rules/x.py` is short for src/kube_assistant/...
 
 
 # --- 1. decisions ------------------------------------------------------------------------------------
@@ -69,7 +69,7 @@ def test_a_wrong_decision_is_found(architecture: str, text: str) -> None:
 
 # --- 2. paths ----------------------------------------------------------------------------------------
 
-_PATH = re.compile(r"`((?:src|rules|memory|schemas|config|evals|data|scripts|tests|docs|ingestion|retrieval|llm|prompts)/[\w./*-]+)`")
+_PATH = re.compile(r"`((?:src|rules|memory|schemas|config|evals|data|scripts|tests|docs|ingestion|retrieval|llm|context|prompts)/[\w./*-]+)`")
 
 
 def _exists(path: str) -> bool:

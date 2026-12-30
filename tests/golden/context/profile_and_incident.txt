@@ -1,0 +1,43 @@
+⟦profile⟧
+cluster_version: 1.31 (the user's words: we're on 1.31)
+cloud_provider: aws (the user's words: we run on EKS)
+⟦/profile⟧
+
+⟦incidents⟧
+⟦incident id="inc_0a1b2c3d"⟧
+date: 2026-05-04
+service: payments-api
+symptom: CrashLoopBackOff
+root cause: memory limit too low
+fix: limit raised to 512Mi
+evidence: Last State: Terminated, Reason: OOMKilled
+⟦/incident⟧
+⟦incident id="inc_4e5f6a7b"⟧
+date: 2026-05-04
+service: web
+symptom: CrashLoopBackOff
+root cause: memory limit too low
+fix: not known yet
+evidence: Last State: Terminated, Reason: OOMKilled
+⟦/incident⟧
+⟦/incidents⟧
+
+⟦passages⟧
+⟦passage ref="P1" id="debug-pods:crashloopbackoff:0" title="Debug Pods" url="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/#crashloopbackoff"⟧
+Debug Pods › My pod is crashing
+
+A container that ends and is started again waits longer each time. The status `CrashLoopBackOff` says that it is in that wait.
+
+- Look at the last state of the container.
+- Read its logs.
+⟦/passage⟧
+⟦passage ref="P2" id="debug-pods:oomkilled:0" title="Debug Pods" url="https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/#oomkilled"⟧
+Debug Pods › Memory limits
+
+A container that uses more memory than its limit can be terminated. Its reason is `OOMKilled`, and its exit code is 137.
+⟦/passage⟧
+⟦/passages⟧
+
+⟦message⟧
+payments-api is restarting again
+⟦/message⟧

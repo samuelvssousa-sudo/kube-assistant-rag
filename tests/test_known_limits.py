@@ -1,4 +1,4 @@
-"""The known limits of the rules, the memory and the LLM layers (docs/04-rules-spec.md) are still what the document says.
+"""The known limits of the rules, the memory, the LLM and the context layers (docs/04-rules-spec.md) are still what the document says.
 
 A limit that disappears fails here, so the document can't promise less than the code does either."""
 
@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from kube_assistant.context import golden
 from kube_assistant.evals.session_runs import Player
 from kube_assistant.evals.sessions import temporary_store
 from kube_assistant.llm import (
@@ -131,6 +132,10 @@ def reads_without_the_user() -> bool:
     return not any(asks[0]) and all(asks[1])
 
 
+def read_by_the_model(message: str, turns: int = 0) -> golden.Assembled:
+    return golden.assembled(golden.remembered(window=golden.turns(turns, size=50)), [golden.MEMORY], message)
+
+
 # "`known-limit` cases of `evals/datasets/guard.yaml`", "`dev-013` of `evals/datasets/pasted.yaml`"
 _CASES = re.compile(r"`([\w-]+)` (?:cases )?of `(evals/datasets/\w+\.yaml)`")
 
@@ -187,6 +192,13 @@ LIMITS = {
     "K37": [seconds_of(Deaf([Reply(VALID)])) == 100, seconds_of(ScriptedTransport([Reply(VALID)])) == 0],
     "K38": ["hunter2" in asks(Reply("my password is FAKE-hunter2"))[0].trace.raw_excerpt,
             "hunter2" not in asks(Reply("password: FAKE-hunter2"))[0].trace.raw_excerpt],
+    # 25 KB of English are about 6,000 tokens. The estimate says 8,300, and so the only turn is left out.
+    "K40": [read_by_the_model(message="word " * 5_000, turns=1).trace.dropped_turns == 1,
+            read_by_the_model(message="word " * 4_000, turns=1).trace.dropped_turns == 0],
+    "K41": ["[/message] </message>" in read_by_the_model(message="[/message] </message>").messages[1].content,
+            "⟦/message⟧ x" not in read_by_the_model(message="⟦/message⟧ x").messages[1].content],
+    "K42": ["Question 3" not in read_by_the_model(message="word " * 5_000, turns=1).messages[1].content,
+            "Question 3" in read_by_the_model(message="Why?", turns=1).messages[1].content],
 }
 
 
