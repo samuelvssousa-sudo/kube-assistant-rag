@@ -147,7 +147,7 @@ class _Turn:
         if state is None:
             with self.record.step("reply"):
                 return unsaved_reply(guarded.answer, assembled.chunks, MEMORY_NOT_USED)
-        return self._remembered(read, context, state, completion.output, guarded, assembled)
+        return self._remembered(read, context, state, guarded, assembled)
 
     def _found(self, read: Preprocessed, context: TurnContext) -> tuple[Assembled, str]:
         services, record, settings = self.services, self.record, self.services.settings
@@ -175,14 +175,14 @@ class _Turn:
                     grounding="enforced", chunks=assembled.chunks, coverage_code=coverage,
                     version_facts=assembled.version_facts, cluster_version=context.cluster_version,
                     incident_ids=[each.incident_id for each in context.incidents]),
-                rules=self.services.rules, new_token=ids.token, new_action_id=ids.action_id, now=lambda: self.who["now"])
+                rules=self.services.rules, patterns=self.services.patterns, new_token=ids.token, new_action_id=ids.action_id, now=lambda: self.who["now"])
         self.record.note(guard=result.events)
         return result
 
     # --- steps 9 and 10 ---------------------------------------------------------------------------------
 
-    def _remembered(self, read: Preprocessed, context: TurnContext, state: SessionState, output: LLMOutput,
-                    guarded: GuardResult, assembled: Assembled) -> Reply:
+    def _remembered(self, read: Preprocessed, context: TurnContext, state: SessionState, guarded: GuardResult,
+                    assembled: Assembled) -> Reply:
         services, record = self.services, self.record
         store, ids, settings, now = services.store, services.ids, services.settings.memory, self.who["now"]
         fields, before = self._writes(state, read), read.confirmation.slot
@@ -190,9 +190,9 @@ class _Turn:
         try:
             with record.step("memory"):
                 facts = [check(each, (*store.profile_sources(state.session_id), current), settings.profile)
-                         for each in output.memory_candidates if isinstance(each, ProfileCandidate)]
+                         for each in guarded.memory_candidates if isinstance(each, ProfileCandidate)]
                 diagnoses = [check_incident(each, (*store.user_messages(state.session_id), current), services.rules, now)
-                             for each in output.memory_candidates if isinstance(each, IncidentCandidate)]
+                             for each in guarded.memory_candidates if isinstance(each, IncidentCandidate)]
                 profile = profile_updates(facts, context.profile, current.message_id)
                 incident = incident_updates(
                     diagnoses, waiting=before, held=guarded.answer.pending_action, deferred=context.session.deferred,

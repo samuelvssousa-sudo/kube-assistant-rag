@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from llm_helpers import prices
 from timing import GROWTH_BOUND, growth
 
 from kube_assistant.context import (
@@ -47,7 +48,6 @@ from kube_assistant.rules import version_facts
 from kube_assistant.schemas.context import ALL_MARKS, BLOCK_MARKS, LOOKALIKE_MARKS, BlockName
 from kube_assistant.schemas.llm import LLMRequest
 from kube_assistant.schemas.llm_output import LLMOutput
-from kube_assistant.schemas.llm_settings import Pricing
 from kube_assistant.schemas.memory import SUMMARY_LENGTH, Summary, Turn
 from kube_assistant.yaml_files import InvalidFileError
 
@@ -261,9 +261,9 @@ def test_only_the_message_can_be_too_long_with_the_settings_of_the_project() -> 
 
 def test_the_estimate_is_the_one_of_the_budget_of_a_run() -> None:
     made = assembled(FULL, LONG, "Por que não inicia?")
-    request = LLMRequest(provider="fake", model="m", temperature=0, max_output_tokens=1, schema_name="LLMOutput",
+    request = LLMRequest(provider="fake", model="m", purpose="answer", reasoning_effort="low", max_output_tokens=1, schema_name="LLMOutput",
                          json_schema=LLMOutput.model_json_schema(), messages=made.messages)
-    dollars = highest_cost_usd(request, Pricing(input_per_mtok=1, output_per_mtok=0))
+    dollars = highest_cost_usd(request, prices(1, 0))
     assert made.trace.estimated_tokens == round(dollars * 1e6)
 
 

@@ -25,11 +25,11 @@ class LLMError(Exception):
 
 
 class LLMUnavailable(LLMError):
-    """No answer in time: the network, a 5xx or a 429, after the retries or the deadline."""
+    """No answer: the network, a 5xx or a 429, after the retries or the deadline; or a key that the provider refuses."""
 
 
 class LLMRejected(LLMError):
-    """The provider refuses this request, and would refuse it again: a wrong key, model or size."""
+    """The provider or the model refuses this request, and would refuse it again: a wrong model or size, or its subject."""
 
 
 class LLMInvalidOutput(LLMError):
@@ -37,14 +37,17 @@ class LLMInvalidOutput(LLMError):
 
 
 class LLMBudgetExceeded(LLMError):
-    """The next call could cost more than what is left of the run's budget, so it wasn't made."""
+    """There is no money for the call: it may not fit in what is left of the run or of the project, so it wasn't made; or the
+    provider says that the account has none (D92, D93)."""
 
 
 class TransportError(Exception):
-    def __init__(self, kind: Literal["timeout", "connection", "status"], status_code: int | None = None,
-                 retry_after: float | None = None) -> None:
-        if (kind == "status") != (status_code is not None):
-            raise ValueError("a transport error has a status code exactly when its kind is `status`")
+    """``quota``: a 429 that no wait solves, because the money is over. ``spend_limit``: our own limit, and no call was made."""
+
+    def __init__(self, kind: Literal["timeout", "connection", "status", "quota", "spend_limit"],
+                 status_code: int | None = None, retry_after: float | None = None) -> None:
+        if (kind in ("status", "quota")) != (status_code is not None):
+            raise ValueError("a transport error has a status code exactly when the provider answered with one")
         super().__init__(kind, status_code)
         self.kind = kind
         self.status_code = status_code
@@ -52,8 +55,14 @@ class TransportError(Exception):
         self.retry_after = retry_after if retry_after is not None and math.isfinite(retry_after) and retry_after > 0 else None
 
     @property
+    def no_money(self) -> bool:
+        return self.kind in ("quota", "spend_limit")
+
+    @property
     def retryable(self) -> bool:
         """Only what can be different the next time: no 4xx, but for the rate limit (D77)."""
+        if self.no_money:
+            return False
         return self.status_code is None or self.status_code == 429 or 500 <= self.status_code <= 599
 
 

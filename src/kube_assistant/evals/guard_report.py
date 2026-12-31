@@ -20,6 +20,7 @@ from kube_assistant.evals.guard_cases import GuardCase, GuardDataset, GuardTag, 
 from kube_assistant.rules.classifier import RuleSet, classify, load_rules
 from kube_assistant.rules.guard_commands import without_prompt
 from kube_assistant.rules.output_guard import guard
+from kube_assistant.rules.secrets import load_secret_patterns
 from kube_assistant.schemas.chunk import Chunk
 from kube_assistant.schemas.guard import GuardAction, GuardResult
 from kube_assistant.schemas.risk import RiskLevel
@@ -30,13 +31,14 @@ DATASET = ROOT / "evals" / "datasets" / "guard.yaml"
 CHUNKS = ROOT / "data" / "chunks.jsonl"
 RULES = ROOT / "config" / "rules.yaml"
 REPORT = ROOT / "data" / "guard_report.md"
+PATTERNS = load_secret_patterns(ROOT / "config" / "secrets.yaml")
 # Fixed sources (D19): the same input gives the same result, so the result can be compared.
 TOKEN, ACTION_ID = "7f3a", "act-0001"
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def run(case: GuardCase, dataset: GuardDataset, chunks: Mapping[str, Chunk], rules: RuleSet) -> GuardResult:
-    return guard(case.output, dataset.guard_context(case, chunks), rules=rules,
+    return guard(case.output, dataset.guard_context(case, chunks), rules=rules, patterns=PATTERNS,
                  new_token=lambda: TOKEN, new_action_id=lambda: ACTION_ID, now=lambda: NOW)
 
 

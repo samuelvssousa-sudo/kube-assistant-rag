@@ -16,9 +16,10 @@ from kube_assistant.llm import scripted_outputs
 from kube_assistant.orchestrator import Services, StartupError, build_services, run_turn, services
 from kube_assistant.retrieval.index import build_index
 from kube_assistant.retrieval.settings import load_retrieval_settings
+from kube_assistant.schemas.llm_output import SummaryOutput
 
 ROOT = Path(__file__).resolve().parents[1]
-WRITTEN = ("data/memory.sqlite", "data/memory.sqlite-wal", "data/memory.sqlite-shm", "data/user_hash.salt", "data/traces/2026-05-04.jsonl")
+WRITTEN = ("data/memory.sqlite", "data/memory.sqlite-wal", "data/memory.sqlite-shm", "data/user_hash.salt", "data/llm_spend.jsonl", "data/traces/2026-05-04.jsonl")
 
 
 @pytest.fixture
@@ -96,14 +97,22 @@ def test_a_second_start_keeps_the_salt_and_the_sessions(root: Path) -> None:
         assert second.user_hash("ana") == first.user_hash("ana") and store.session("s1", "ana", second.now())
 
 
-def test_without_the_prompt_of_the_summary_the_turns_go_on(root: Path) -> None:
-    """`prompts/summary.md` is a draft until 8.4: each summary fails as in §3.7, and its trace says so."""
-    made = start(root, *[output()] * 7, retriever=FixedSearch())
+@pytest.mark.parametrize("answer, summary, kept", [
+    (SummaryOutput(summary="It restarts."), {"status": "updated", "through_turn": 1, "error": None}, "It restarts."),
+    (output(), {"status": "stale", "through_turn": 0, "error": "LLMInvalidOutput"}, None),
+], ids=["made", "failed"])
+def test_the_summary_is_a_call_to_the_same_model(root: Path, answer, summary: dict, kept: str | None) -> None:
+    transport = scripted_outputs(*[output()] * 7, answer)
+    made = build_services(root, transport=transport, retriever=FixedSearch())
     with made.store as store:
         store.open_session("s1", "ana", made.now())
-        traces = [run_turn(made, "s1", "ana", "why?").trace for _ in range(7)]
-    assert [each.error for each in traces] == [None] * 7
-    assert traces[-1].memory_writes.summary.model_dump() == {"status": "stale", "through_turn": 0, "error": "SummaryNotReady"}
+        traces = [run_turn(made, "s1", "ana", f"why {number}?").trace for number in range(1, 8)]
+        stored = store.session("s1", "ana", made.now()).summary
+    assert [each.error for each in traces] == [None] * 7 and traces[-1].memory_writes.summary.model_dump() == summary
+    assert (stored and stored.text) == kept
+    asked = transport.requests[-1]
+    assert (asked.purpose, asked.schema_name) == ("summary", "SummaryOutput")
+    assert "why 1?" in asked.messages[1].content and "why 2?" not in asked.messages[1].content
 
 
 def test_what_a_start_and_a_turn_write_is_not_in_git() -> None:
@@ -137,7 +146,7 @@ def test_no_chunks(indexed: Path) -> None:
 
 
 @pytest.mark.parametrize("change, reason", [
-    (("status: ready", "status: draft"), "is a draft"), (("schema: LLMOutput", "schema: str"), "must return LLMOutput"),
+    (("status: ready", "status: draft"), "is a draft"), (("schema: LLMOutput", "schema: SummaryOutput"), "must return LLMOutput"),
 ])
 def test_a_prompt_that_cannot_answer(root: Path, change: tuple[str, str], reason: str) -> None:
     path = root / "prompts" / "system.md"

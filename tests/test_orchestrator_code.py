@@ -16,7 +16,7 @@ MODULES = {path.stem: path.read_text(encoding="utf-8") for path in (SOURCE / "or
 A_TURN = ("turn", "query", "reply", "failures")         # what runs in a turn: the others are the start and the trace
 PACKAGES = ("rules", "memory", "retrieval", "context", "llm")
 SHARED = ("kube_assistant.schemas.", "kube_assistant.orchestrator", "kube_assistant.prompts", "kube_assistant.strict_model",
-          "kube_assistant.yaml_files")
+          "kube_assistant.startup_error",          "kube_assistant.yaml_files")
 
 
 def imports(source: str) -> list[tuple[str, tuple[str, ...]]]:
@@ -120,4 +120,4 @@ def test_there_is_one_way_to_play_a_turn() -> None:
     assert importers == []
     callers = {path.name for path, source in sources.items() if re.search(r"(?<!def )(?<!`)\brun_turn\(", source)
                and path.is_relative_to(SOURCE)}
-    assert callers == {"turns.py"}                      # of the evaluation
+    assert callers == {"turns.py", "real_turns.py"}     # of the evaluation: with a scripted model, and with the real one

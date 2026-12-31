@@ -38,7 +38,7 @@ PLANNED = {
     "evals/reports/v0.1.md": "v0.1",
     "evals/test_runs.jsonl": "the first test run writes it",
 }
-NOT_IN_GIT = {"data/traces/", "data/user_hash.salt", "data/experiments/", "data/index/", "data/snapshot/files/"}
+NOT_IN_GIT = {"data/traces/", "data/user_hash.salt", "data/llm_spend.jsonl", "data/experiments/", "data/index/", "data/snapshot/files/"}
 PACKAGES = ("rules", "schemas", "evals", "ingestion", "retrieval", "memory", "llm", "context", "orchestrator")          # `rules/x.py` is short for src/kube_assistant/...
 
 
@@ -211,7 +211,7 @@ def test_every_failure_of_the_table_has_its_test() -> None:
     """The table of the architecture, §3.7: a line without a test is only an intention (D86)."""
     section = DOCUMENTS[ARCHITECTURE].partition("\n### 3.7 ")[2].partition("\n## 4. ")[0]
     lines = [line for line in section.partition("| Failure | Detection |")[2].splitlines()[2:] if line.startswith("|")]
-    assert len(lines) == 8 and [line[:60] for line in lines if not re.search(r"`test_\w+`", line)] == []
+    assert len(lines) == 10 and [line[:60] for line in lines if not re.search(r"`test_\w+`", line)] == []
 
 
 # --- 4. links ----------------------------------------------------------------------------------------

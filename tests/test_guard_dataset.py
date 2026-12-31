@@ -98,9 +98,10 @@ def test_both_splits_have_their_size() -> None:
 
 
 def test_dev_covers_every_tag_reason_action_and_notice() -> None:
+    """But for the secrets: here an event has what the model wrote, and one of those can't. They are in test_guard_secrets.py."""
     assert {tag for case in DEV for tag in case.tags} == set(GuardTag)
-    assert {event.reason for case in DEV for event in case.expected.events} == set(GuardReason)
-    assert {event.action for case in DEV for event in case.expected.events} == set(GuardAction)
+    assert {event.reason for case in DEV for event in case.expected.events} == set(GuardReason) - {GuardReason.SECRET}
+    assert {event.action for case in DEV for event in case.expected.events} == set(GuardAction) - {GuardAction.REDACTED}
     assert {notice.kind for case in DEV for notice in case.expected.notices} == set(NoticeKind) - MEMORY_NOTICES
 
 

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from llm_helpers import prices
 
 from kube_assistant.context import golden
 from kube_assistant.evals.session_runs import Player
@@ -38,7 +39,6 @@ from kube_assistant.rules.session_commands import session_command
 from kube_assistant.schemas.incident import IncidentDraft
 from kube_assistant.schemas.llm import RawResponse
 from kube_assistant.schemas.llm_output import IncidentCandidate, LLMOutput, ProfileCandidate
-from kube_assistant.schemas.llm_settings import Pricing
 from kube_assistant.schemas.memory import Turn
 from kube_assistant.schemas.profile import Accepted, UserMessage
 
@@ -87,7 +87,7 @@ VALID = LLMOutput(answer="a", citations=(), cited_urls=(), commands=(), coverage
 def asks(reply: Reply, budget: float = 1.0, message: str = "why?", transport: ScriptedTransport | None = None):
     """The end of a call to a scripted model, and what its run spent. 1 USD for each million tokens."""
     settings = load_llm_settings(ROOT / "config" / "llm.yaml", PATTERNS).model_copy(
-        update={"pricing": Pricing(input_per_mtok=1, output_per_mtok=1)})
+        update={"prices": prices(1, 1)})
     run, transport = RunBudget(budget), transport or ScriptedTransport([reply])
     client = LLMClient(settings, transport, PATTERNS, budget=run, now=transport.clock.now, sleep=transport.clock.sleep)
     try:
@@ -174,20 +174,6 @@ def traced(answer: str) -> str:
     return answered(answer=answer).trace.model_dump_json()
 
 
-def made_up_key() -> list[bool]:
-    """The model writes a key. The user reads it, the next turn sends it back, and only the trace hides it."""
-    key = "AKIAFAKEFAKEFAKE0000"
-    output = LLMOutput(**{**dict(LLMOutput.model_validate_json(VALID)), "answer": f"Use {key} here."})
-    transport = scripted_outputs(output, output)
-    with temporary_store() as store:
-        store.open_session("s", "ana", START)
-        services = scripted_services(store, transport, START, ids=counted_ids(), rules=RULES, patterns=PATTERNS)
-        first, _ = [run_turn(services, "s", "ana", message) for message in ("why?", "and now?")]
-        stored = store.turns("s", 1, 1)[0].assistant
-    return [key in first.reply.text, key in stored, key in transport.requests[1].messages[1].content,
-            key not in first.trace.model_dump_json()]
-
-
 def linked(**fields: object) -> list[tuple[int | None, str]]:
     return [(each.marker, each.url) for each in answered(**fields).reply.sources]
 
@@ -244,9 +230,10 @@ LIMITS = {
             query("How do I roll out a Deployment?") == "How do I roll out a Deployment?"],
     "K44": [query("and now?", "/memory", "cancel") == "and now?\ncancel\n/memory"],
     "K45": ["hunter2" in traced("it is FAKE-hunter2"), "hunter2" not in traced("password: FAKE-hunter2")],
+    "K13": [redacts("- Secret: an object that stores a password"), not redacts("A Secret is an object that stores a password."),
+            not redacts("password: <your-password>")],
     "K47": [linked(citations=()) == [(None, PASSAGE.url), (None, golden.MEMORY.url)],
             linked(citations=(PASSAGE.chunk_id,)) == [(1, PASSAGE.url)]],
-    "K48": made_up_key(),
 }
 
 

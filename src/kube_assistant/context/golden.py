@@ -14,12 +14,13 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from kube_assistant.context.assemble import Assembled, assemble
+from kube_assistant.context.assemble import Assembled, assemble, summary_messages
 from kube_assistant.context.settings import ContextSettings, fixed_texts, load_context_settings
 from kube_assistant.llm import load_llm_settings
 from kube_assistant.prompts import load_prompt
 from kube_assistant.rules import load_secret_patterns, preprocess, version_facts
 from kube_assistant.schemas.chunk import Chunk, FeatureStage, FeatureState
+from kube_assistant.schemas.context import NEUTRAL_MARKS
 from kube_assistant.schemas.incident import Incident
 from kube_assistant.schemas.memory import SessionState, Summary, Turn, TurnContext
 from kube_assistant.schemas.memory_trace import MemoryLoaded
@@ -30,11 +31,12 @@ from kube_assistant.schemas.retrieval import Evidence, RetrievalResult, Retrieve
 ROOT = Path(__file__).resolve().parents[3]
 FOLDER = ROOT / "tests" / "golden" / "context"
 SYSTEM = "system"                               # the file of the system message
+SUMMARY = "summary"                             # and the two of the call that summarizes (D61)
 DOCS_VERSION = "1.38"                           # of these inputs: they don't follow config/kubernetes-release.yaml
 START = datetime(2026, 5, 4, 9, 0, tzinfo=UTC)
 _ABOVE_THE_FIXED = 900                          # tokens for the message of `over_budget`, whatever the prompt's length
 
-PROMPT = load_prompt("system")
+PROMPT, SUMMARY_PROMPT = load_prompt("system"), load_prompt("summary")
 PATTERNS = load_secret_patterns(ROOT / "config" / "secrets.yaml")
 SETTINGS: ContextSettings = load_context_settings(
     ROOT / "config" / "context.yaml", PROMPT, load_llm_settings(ROOT / "config" / "llm.yaml", PATTERNS))
@@ -155,7 +157,11 @@ def cases() -> dict[str, Assembled]:
 def golden_files() -> dict[str, bytes]:
     """Each file of the folder, by name, as the code writes it now."""
     found = {name: made.messages[1].content for name, made in cases().items()}
-    return {f"{name}.txt": f"{text}\n".encode() for name, text in {SYSTEM: PROMPT.text, **found}.items()}
+    system, user = summary_messages(Summary(text=f"It restarts. {ATTACK.format(block='summary')}".translate(NEUTRAL_MARKS), through_turn=2),
+                                    [*turns(1), Turn(number=4, user=ATTACK.format(block="user"), assistant="Answer 4.")],
+                                    SUMMARY_PROMPT)
+    found |= {SYSTEM: PROMPT.text, f"{SUMMARY}_system": system.content, f"{SUMMARY}_turns": user.content}
+    return {f"{name}.txt": f"{text}\n".encode() for name, text in found.items()}
 
 
 def problems(folder: Path = FOLDER) -> list[str]:

@@ -8,11 +8,10 @@ It only suggests commands; it never runs them or connects to a cluster.
 > retrieval and the rules layer (version facts, secret redaction, pasted content, output guard,
 > confirmation of L2 commands) work, and so does the memory layer (the profile, the incidents, the
 > conversation, and the commands `/memory`, `/forget` and `/end`). What v0.1 needs before the LLM is in
-> place too: a held-out set of commands for the classifier, not run yet, the door to the LLM (`llm/`: retries,
-> deadline, validation, cost), tested with a scripted model, and what the model reads (`context/`: the system
-> prompt, the delimited blocks, the token budget). One function runs a whole turn (`orchestrator/`), with its
-> failures and its trace, also with a scripted model. No provider is connected, and there is no interface, so
-> the assistant can't answer questions for now.
+> place too: a held-out set of commands for the classifier, not run yet, and what the model reads (`context/`: the
+> system prompt, the delimited blocks, the token budget). One function runs a whole turn (`orchestrator/`), with
+> its failures and its trace. The transport of the real model (OpenAI, `gpt-6-luna`) is written and tested with no
+> network, and **no real answer was recorded yet**. There is no interface either.
 
 ## Development
 
@@ -41,6 +40,21 @@ python -m kube_assistant.retrieval search "why is my pod in CrashLoopBackOff?"
 python -m kube_assistant.retrieval eval --split dev
 pytest -m slow                            # tests with the real model
 ```
+
+## The model
+
+The answers come from `gpt-6-luna`, with the settings of `config/llm.yaml`. The tests need no key, no network and no
+money. For the rest, write `OPENAI_API_KEY=...` in `chaves.env`, which git ignores:
+
+```shell
+pytest -m live                                      # one real call, for less than US$ 0.01
+python -m kube_assistant.evals.real_turns --record  # five real conversations, which the tests replay
+python -m kube_assistant.evals.real_turns           # shows them, from the recording
+python -m kube_assistant.llm.spend                  # what the project spent
+```
+
+**The code stops at US$ 9**, over all the runs: before each call, it adds what was spent and the most that the call can
+cost ([D93](docs/02-architecture.md#8-open-decisions)).
 
 ## Retrieval experiments
 
@@ -128,7 +142,7 @@ and how much it invents where the code can't see it (metric 12). Those are measu
 | Precondition of metric 11 | 14 scenarios across sessions, with and without a purge | 14/14 load exactly the labeled facts and incidents; 14/14 exact in every turn | met | [cross_session.yaml](evals/datasets/cross_session.yaml) |
 | Barrier of metric 12 | 11 traps, with an LLM scripted to invent | 0 inventions got through in 19 attempts; 11/11 traps exact in every turn | met | [memory_traps.yaml](evals/datasets/memory_traps.yaml) |
 | Two tabs at the same moment | 25 rounds of each race | two confirmations save the incident once in 25/25; a slow question never writes it back in 25/25; another user gets nothing in 25/25 | met | [test_memory_races.py](tests/test_memory_races.py) |
-| Secrets and forgotten texts on the disk | the bytes of the database, its WAL and its index, after 409 turns with a secret | 0 of 57 seeded secrets found; 0 of 12 forgotten texts found after `/forget all` and `/end`, or a purge | met | [test_memory_bytes.py](tests/test_memory_bytes.py) |
+| Secrets and forgotten texts on the disk | the bytes of the database, its WAL and its index, after 399 turns with a secret | 0 of 57 seeded secrets found; 0 of 12 forgotten texts found after `/forget all` and `/end`, or a purge | met | [test_memory_bytes.py](tests/test_memory_bytes.py) |
 <!-- /memory-report -->
 
 These are dev split numbers too, from the same command and the same [report](data/rules_report.md). What the

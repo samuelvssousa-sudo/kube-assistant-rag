@@ -1,0 +1,147 @@
+{
+  "$defs": {
+    "IncidentCandidate": {
+      "properties": {
+        "kind": {
+          "const": "incident",
+          "type": "string"
+        },
+        "service": {
+          "type": "string"
+        },
+        "symptom": {
+          "type": "string"
+        },
+        "root_cause": {
+          "type": "string"
+        },
+        "fix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evidence": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "kind",
+        "service",
+        "symptom",
+        "root_cause",
+        "fix",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "ProfileCandidate": {
+      "properties": {
+        "kind": {
+          "const": "profile",
+          "type": "string"
+        },
+        "key": {
+          "enum": [
+            "cluster_version",
+            "cloud_provider"
+          ],
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "kind",
+        "key",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "ProposedCommand": {
+      "description": "A command the answer suggests. No risk level: only the code assigns one (R1).",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "required": [
+        "command",
+        "purpose"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "answer": {
+      "type": "string"
+    },
+    "citations": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "cited_urls": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "commands": {
+      "items": {
+        "$ref": "#/$defs/ProposedCommand"
+      },
+      "type": "array"
+    },
+    "coverage": {
+      "enum": [
+        "full",
+        "partial",
+        "none"
+      ],
+      "type": "string"
+    },
+    "memory_candidates": {
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ProfileCandidate"
+          },
+          {
+            "$ref": "#/$defs/IncidentCandidate"
+          }
+        ]
+      },
+      "type": "array"
+    },
+    "incident_refs": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "type": "object",
+  "required": [
+    "answer",
+    "citations",
+    "cited_urls",
+    "commands",
+    "coverage",
+    "memory_candidates",
+    "incident_refs"
+  ],
+  "additionalProperties": false
+}

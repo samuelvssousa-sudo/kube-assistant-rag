@@ -21,7 +21,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, Field
 
-from kube_assistant.context import ContextSettings, load_context_settings
+from kube_assistant.context import ContextSettings, load_context_settings, summary_messages
 from kube_assistant.llm import LLM, LLMClient, Transport, load_llm_settings
 from kube_assistant.memory import MemorySettings, MemoryStore, MemoryStoreError, Summarize, load_memory_settings
 from kube_assistant.orchestrator.query import QuerySettings, load_query_settings
@@ -37,21 +37,18 @@ from kube_assistant.retrieval import (
 )
 from kube_assistant.retrieval import Retriever as IndexRetriever
 from kube_assistant.rules import RuleSet, SecretPatterns, load_rules, load_secret_patterns
-from kube_assistant.schemas.llm_output import LLMOutput
+from kube_assistant.schemas.llm_output import LLMOutput, SummaryOutput
 from kube_assistant.schemas.llm_settings import LLMSettings
 from kube_assistant.schemas.memory import Summary, Turn
 from kube_assistant.schemas.release import load_kubernetes_release
 from kube_assistant.schemas.retrieval import RetrievalResult
 from kube_assistant.schemas.turn_trace import Versions
+from kube_assistant.startup_error import StartupError
 from kube_assistant.strict_model import StrictModel
 from kube_assistant.yaml_files import InvalidFileError, load_yaml_model
 
-PROMPT = "system"
+PROMPT, SUMMARY_PROMPT = "system", "summary"
 DATABASE, TRACES, SALT = Path("data/memory.sqlite"), Path("data/traces"), Path("data/user_hash.salt")         # not in git
-
-
-class StartupError(Exception):
-    """The assistant can't start. The message is one line: what is wrong, and how to repair it."""
 
 
 class Retriever(Protocol):
@@ -115,7 +112,7 @@ def build_services(
     """``root``: the folder with ``config/``, ``data/`` and ``prompts/``. Raises StartupError, and nothing else, for a file
     that is missing or wrong, a draft prompt, an index that isn't of these chunks, or a database that can't be opened."""
     try:
-        return _build(root, transport, retriever, summarize or _no_summary)
+        return _build(root, transport, retriever, summarize)
     except InvalidFileError as error:
         problem = error.message(relative_to=root)
     except (UnusableIndexError, ModelUnavailableError, MemoryStoreError) as error:
@@ -125,13 +122,11 @@ def build_services(
     raise StartupError(problem)
 
 
-def _build(root: Path, transport: Transport, retriever: Retriever | None, summarize: Summarize) -> Services:
+def _build(root: Path, transport: Transport, retriever: Retriever | None, summarize: Summarize | None) -> Services:
     config = root / "config"
     patterns = load_secret_patterns(config / "secrets.yaml")
     rules = load_rules(config / "rules.yaml")
-    prompt = load_prompt(PROMPT, folder=root / "prompts")
-    if prompt.schema is not LLMOutput:
-        raise InvalidFileError(root / "prompts" / f"{PROMPT}.md", f"must return {LLMOutput.__name__}")
+    prompt, summary_prompt = _prompt(root, PROMPT, LLMOutput), _prompt(root, SUMMARY_PROMPT, SummaryOutput)
     llm = load_llm_settings(config / "llm.yaml", patterns)
     settings = Settings(
         memory=load_memory_settings(config / "memory.yaml"), context=load_context_settings(config / "context.yaml", prompt, llm),
@@ -145,10 +140,10 @@ def _build(root: Path, transport: Transport, retriever: Retriever | None, summar
         index = open_index(root / "data" / "chunks.jsonl", root / "data" / "index", settings.retrieval)
         embedder = FastEmbedEmbedder(settings.retrieval.embedding, allow_download=False)
         retriever = IndexRetriever(index, embedder, settings.retrieval)
-    salt = load_salt(root / SALT)
+    salt, client = load_salt(root / SALT), LLMClient(llm, transport, patterns)
     return Services(
-        store=MemoryStore.open(root / DATABASE), retriever=retriever, llm=LLMClient(llm, transport, patterns),
-        summarize=summarize, rules=rules, patterns=patterns, prompt=prompt, settings=settings, now=lambda: datetime.now(UTC),
+        store=MemoryStore.open(root / DATABASE), retriever=retriever, llm=client,
+        summarize=summarize or summarizer(client, summary_prompt), rules=rules, patterns=patterns, prompt=prompt, settings=settings, now=lambda: datetime.now(UTC),
         timer=time.perf_counter, ids=random_ids(), user_hash=partial(user_hash, salt=salt), traces=JsonlTraces(root / TRACES),
     )
 
@@ -159,13 +154,18 @@ class _Snapshot(BaseModel):
     commit: str = Field(pattern=r"^[0-9a-f]{40}$")
 
 
-class SummaryNotReady(Exception):
-    """The prompt of the summary is still a draft."""
+def summarizer(llm: LLM, prompt: Prompt) -> Summarize:
+    """The call of step 9 (D61), to the same model. When it fails, the turn goes on, and its trace has the error."""
+    def summarize(previous: Summary | None, turns: Sequence[Turn]) -> str:
+        return llm.complete(summary_messages(previous, turns, prompt), SummaryOutput, purpose="summary").output.summary
+    return summarize
 
 
-def _no_summary(previous: Summary | None, turns: Sequence[Turn]) -> str:
-    """The turns go on without a summary, and their traces say so (D61)."""
-    raise SummaryNotReady
+def _prompt(root: Path, name: str, schema: type[BaseModel]) -> Prompt:
+    prompt = load_prompt(name, folder=root / "prompts")
+    if prompt.schema is not schema:
+        raise InvalidFileError(root / "prompts" / f"{name}.md", f"must return {schema.__name__}")
+    return prompt
 
 
 def _sha256(path: Path) -> str:

@@ -81,12 +81,14 @@ def test_a_bug_anywhere_is_withheld_too(talk: Conversation, monkeypatch, name: s
 
 @pytest.mark.parametrize("steps, kind, outcome", [
     ([Fail("timeout")] * 3, "LLMUnavailable", "unavailable"), ([Fail("status", 503)] * 3, "LLMUnavailable", "unavailable"),
-    ([Fail("status", 401)], "LLMRejected", "rejected"),
+    ([Fail("status", 401)], "LLMUnavailable", "unavailable"), ([Fail("status", 403)], "LLMUnavailable", "unavailable"),
+    ([Fail("status", 400)], "LLMRejected", "rejected"), ([Fail("quota", 429)], "LLMBudgetExceeded", "budget"),
+    ([Fail("spend_limit")], "LLMBudgetExceeded", "budget"), ([Reply("", finish="refusal")], "LLMRejected", "refused"),
 ])
 def test_the_model_does_not_answer(talk: Conversation, steps: list, kind: str, outcome: str) -> None:
     before, result = talk.rows(), talk.say("why?", steps)
     assert result.trace.llm.call.outcome == outcome and result.trace.llm.raw_output is None
-    assert len(result.trace.llm.call.attempts) == len(steps)
+    assert len(result.trace.llm.call.attempts) == (0 if steps == [Fail("spend_limit")] else len(steps))
     check_aborted(talk, before, result, failures.UNAVAILABLE_REPLY, "llm", kind)
 
 

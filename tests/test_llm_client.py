@@ -4,9 +4,11 @@ the script's."""
 import json
 import random
 from collections.abc import Sequence
+from datetime import date
 from pathlib import Path
 
 import pytest
+from llm_helpers import prices
 from pydantic import ValidationError
 
 from kube_assistant.llm import (
@@ -28,15 +30,16 @@ from kube_assistant.llm import (
     load_llm_settings,
     scripted_outputs,
 )
+from kube_assistant.llm.budget import cost_usd
 from kube_assistant.rules import load_secret_patterns
-from kube_assistant.schemas.llm import LLMTrace
+from kube_assistant.schemas.llm import LLMTrace, Usage
 from kube_assistant.schemas.llm_output import LLMOutput
-from kube_assistant.schemas.llm_settings import LLMSettings, Pricing
+from kube_assistant.schemas.llm_settings import LLMSettings, Prices
 
 ROOT = Path(__file__).resolve().parents[1]
 PATTERNS = load_secret_patterns(ROOT / "config" / "secrets.yaml")
 SETTINGS = load_llm_settings(ROOT / "config" / "llm.yaml", PATTERNS).model_copy(
-    update={"pricing": Pricing(input_per_mtok=3.0, output_per_mtok=15.0)})
+    update={"prices": prices(3.0, 15.0)})
 MESSAGES = (Message(role="system", content="Answer."), Message(role="user", content="Why does my pod restart?"))
 OUTPUT = LLMOutput(answer="It ran out of memory [1].", citations=("a:b:0",), cited_urls=(), commands=(), coverage="full",
                    memory_candidates=(), incident_refs=())
@@ -81,11 +84,15 @@ def _without(field: str) -> str:
     ([Fail("status", 429, retry_after=58.1)], LLMUnavailable, 1, 0),        # doesn't fit: it doesn't wait for nothing
     ([Fail("status", 429, retry_after=float("nan")), OK], Completion, 2, 1),
     ([Fail("status", 400)], LLMRejected, 1, 0),
-    ([Fail("status", 401)], LLMRejected, 1, 0),
+    ([Fail("status", 401)], LLMUnavailable, 1, 0),              # the key: the request is fine
+    ([Fail("status", 403)], LLMUnavailable, 1, 0),
+    ([Fail("quota", 429)], LLMBudgetExceeded, 1, 0),            # a 429 that no wait solves
+    ([Fail("status", 503), Fail("quota", 429)], LLMBudgetExceeded, 2, 1),
+    ([Fail("spend_limit")], LLMBudgetExceeded, 0, 0),
     ([Fail("status", 404)], LLMRejected, 1, 0),
     ([Fail("status", 408)], LLMRejected, 1, 0),
     ([Fail("status", 413)], LLMRejected, 1, 0),
-    ([Fail("status", 503), Fail("status", 401)], LLMRejected, 2, 1),
+    ([Fail("status", 503), Fail("status", 400)], LLMRejected, 2, 1),
     ([Reply("Sure! Here is the answer.")], LLMInvalidOutput, 1, 0),
     ([Reply("")], LLMInvalidOutput, 1, 0),
     ([Reply(VALID[:-5])], LLMInvalidOutput, 1, 0),
@@ -94,7 +101,8 @@ def _without(field: str) -> str:
     ([Reply(_changed(coverage="most"))], LLMInvalidOutput, 1, 0),
     ([Reply(_without("citations"))], LLMInvalidOutput, 1, 0),
     ([Reply(VALID, finish="length")], LLMInvalidOutput, 1, 0),
-    ([Reply(VALID, finish="refusal")], LLMInvalidOutput, 1, 0),
+    ([Reply("", finish="refusal")], LLMRejected, 1, 0),                     # the model refused, not the provider
+    ([Reply(VALID, finish="refusal")], LLMRejected, 1, 0),
     ([Reply(VALID, finish="other")], LLMInvalidOutput, 1, 0),
     ([Fail("connection"), Reply("no")], LLMInvalidOutput, 2, 1),
     ([Slow(17, OK)], Completion, 1, 17),
@@ -106,10 +114,12 @@ def test_each_failure_ends_as_the_table_says(script: list, result: type, attempt
     transport = ScriptedTransport(script)
     found = _call(transport)
     assert type(found) is (Completion[LLMOutput] if result is Completion else result)
-    assert len(transport.requests) == len(found.trace.attempts) == attempts
+    assert len(found.trace.attempts) == attempts and len(transport.requests) == max(attempts, 1)      # 0: it made no call
     assert transport.clock.time == pytest.approx(seconds) and found.trace.latency_ms == round(seconds * 1000)
-    outcome = {Completion: "ok", LLMUnavailable: "unavailable", LLMRejected: "rejected", LLMInvalidOutput: "invalid_output"}
-    assert found.trace.outcome == outcome[result]
+    outcome = {Completion: "ok", LLMUnavailable: "unavailable", LLMRejected: "rejected", LLMInvalidOutput: "invalid_output",
+               LLMBudgetExceeded: "budget"}
+    refused = isinstance(script[-1], Reply) and script[-1].finish == "refusal"
+    assert found.trace.outcome == ("refused" if refused else outcome[result])
     if result is Completion:
         assert found.output == OUTPUT
 
@@ -199,10 +209,11 @@ def test_only_an_invalid_output_keeps_its_text() -> None:
 def test_the_trace_is_the_account_of_the_call() -> None:
     found = _call(ScriptedTransport([Fail("status", 503), Slow(2.5, Reply(VALID, input_tokens=2000, output_tokens=400))]))
     assert found.trace.model_dump(mode="json") == {
-        "provider": "fake", "model": "fake-1", "purpose": "answer", "schema_name": "LLMOutput", "outcome": "ok",
+        "provider": "openai", "model": "gpt-6-luna", "purpose": "answer", "schema_name": "LLMOutput", "outcome": "ok",
         "attempts": [{"waited_ms": 0, "duration_ms": 0, "error": "status", "status": 503},
                      {"waited_ms": 1000, "duration_ms": 2500, "error": None, "status": None}],
-        "latency_ms": 3500, "input_tokens": 2000, "output_tokens": 400, "cost_usd": pytest.approx(0.012), "finish": "stop",
+        "latency_ms": 3500, "input_tokens": 2000, "output_tokens": 400, "cached_tokens": 0,
+        "cache_write_tokens": 0, "reasoning_tokens": 0, "cost_usd": pytest.approx(0.012), "finish": "stop",
         "raw_excerpt": None,
     }
     assert not any(message.content in found.trace.model_dump_json() for message in MESSAGES)
@@ -220,14 +231,23 @@ def test_the_request_is_the_settings_the_schema_and_the_messages() -> None:
     _call(transport)
     (request,) = transport.requests
     assert request.messages == MESSAGES and request.json_schema == LLMOutput.model_json_schema()
-    assert (request.provider, request.model, request.max_output_tokens) == ("fake", "fake-1", SETTINGS.max_output_tokens)
+    assert (request.provider, request.model, request.purpose, request.reasoning_effort) == ("openai", "gpt-6-luna", "answer", "low")
+    assert request.max_output_tokens == SETTINGS.max_output_tokens
+
+
+def test_each_kind_of_token_has_its_price() -> None:
+    usage = Usage(input_tokens=10_000, cached_tokens=6_000, cache_write_tokens=3_000, output_tokens=500, reasoning_tokens=400)
+    each = Prices(checked_on=date(2026, 1, 1), input=1, cached_input=0.1, cache_write=1.25, output=5)
+    assert cost_usd(usage, each) == pytest.approx((1_000 * 1 + 6_000 * 0.1 + 3_000 * 1.25 + 500 * 5) / 1e6)
+    with pytest.raises(ValidationError):
+        Usage(input_tokens=5, cached_tokens=3, cache_write_tokens=3, output_tokens=0)
 
 
 # --- the budget of a run (D79) ---------------------------------------------------------------------------
 
 def test_a_call_that_may_not_fit_is_not_made() -> None:
     transport = ScriptedTransport([OK])
-    budget = RunBudget(0.02)                                    # 1500 output tokens alone cost 0.0225
+    budget = RunBudget(0.02)                                    # 2000 output tokens alone cost 0.03
     error = _call(transport, budget=budget)
     assert isinstance(error, LLMBudgetExceeded) and error.trace.attempts == () and error.trace.outcome == "budget"
     assert transport.requests == [] and budget.spent_usd == 0
@@ -260,7 +280,7 @@ def test_what_nobody_knows_if_it_was_billed_counts_as_the_most() -> None:
 
 
 def test_a_conversation_has_no_budget() -> None:
-    settings = SETTINGS.model_copy(update={"pricing": Pricing(input_per_mtok=1e6, output_per_mtok=1e6)})
+    settings = SETTINGS.model_copy(update={"prices": prices(1e6, 1e6)})
     assert isinstance(_call(ScriptedTransport([OK]), settings=settings), Completion)
 
 
@@ -300,12 +320,12 @@ def test_what_must_hold_in_any_sequence() -> None:
         assert len(transport.requests) == len(found.trace.attempts) <= retries + 1
         assert all(least >= min(2.0, timeout) - 1e-6 for least in transport.timeouts)
         answered = [each.error is None for each in found.trace.attempts]
-        assert answered.count(True) == (found.trace.outcome in ("ok", "invalid_output")) and not any(answered[:-1])
+        assert answered.count(True) == (found.trace.outcome in ("ok", "invalid_output", "refused")) and not any(answered[:-1])
         if found.trace.outcome == "ok":
             last = _ends(script[len(answered) - 1])
             assert last.finish == "stop" and last.text == VALID
         assert LLMTrace.model_validate_json(found.trace.model_dump_json()) == found.trace
-    assert seen == {"ok", "invalid_output", "unavailable", "rejected", "budget"}
+    assert seen == {"ok", "invalid_output", "refused", "unavailable", "rejected", "budget"}
 
 
 # --- the script --------------------------------------------------------------------------------------------

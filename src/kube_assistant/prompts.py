@@ -14,16 +14,16 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from kube_assistant.schemas.llm import Purpose
-from kube_assistant.schemas.llm_output import LLMOutput
+from kube_assistant.schemas.llm_output import LLMOutput, SummaryOutput
 from kube_assistant.strict_model import StrictModel
 from kube_assistant.yaml_files import InvalidFileError
 
 PROMPTS = Path(__file__).resolve().parents[2] / "prompts"
-# What the model must return: a class of schemas/, or plain text.
-SCHEMAS: dict[str, type] = {"LLMOutput": LLMOutput, "str": str}
+# What the model must return: a class of schemas/.
+SCHEMAS: dict[str, type[BaseModel]] = {"LLMOutput": LLMOutput, "SummaryOutput": SummaryOutput}
 _NAME = re.compile(r"[a-z][a-z0-9_-]*")
 _FILE = re.compile(r"---\n(?P<header>.*?)\n---\n(?P<text>.*)", re.DOTALL)
 
@@ -34,7 +34,7 @@ Status = Literal["draft", "ready"]
 class Prompt:
     name: str
     purpose: Purpose
-    schema: type
+    schema: type[BaseModel]
     status: Status
     text: str
     sha256: str

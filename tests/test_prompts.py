@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from kube_assistant.prompts import PROMPTS, SCHEMAS, load_prompt
-from kube_assistant.schemas.llm_output import LLMOutput
+from kube_assistant.schemas.llm_output import LLMOutput, SummaryOutput
 from kube_assistant.yaml_files import InvalidFileError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +22,8 @@ def _load(folder: Path, content: str | bytes, name: str = "x", **options):
 def test_every_prompt_loads() -> None:
     assert NAMES == ["summary", "system"]
     prompts = {name: load_prompt(name, allow_draft=True) for name in NAMES}
-    assert prompts["system"].schema is LLMOutput and prompts["summary"].schema is str
+    assert prompts["system"].schema is LLMOutput and prompts["summary"].schema is SummaryOutput
+    assert {each.status for each in prompts.values()} == {"ready"}
     assert all(isinstance(each.schema, type) and not each.text.startswith("---") for each in prompts.values())
     assert len({each.sha256 for each in prompts.values()}) == len(NAMES)
 
@@ -87,5 +88,5 @@ def test_a_broken_prompt_is_refused(tmp_path: Path, content: str | bytes, reason
 
 
 def test_every_schema_is_one_of_the_project_or_plain_text() -> None:
-    assert all(name == each.__name__ and (each is str or each.__module__.startswith("kube_assistant.schemas."))
+    assert all(name == each.__name__ and (each.__module__.startswith("kube_assistant.schemas."))
                for name, each in SCHEMAS.items())

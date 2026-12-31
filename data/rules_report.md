@@ -40,7 +40,7 @@ orchestrator** (`run_turn`, decision D88), with its real steps and configuration
 | Precondition of metric 11 | 14 scenarios across sessions, with and without a purge | 14/14 load exactly the labeled facts and incidents; 14/14 exact in every turn | met | [cross_session.yaml](../evals/datasets/cross_session.yaml) |
 | Barrier of metric 12 | 11 traps, with an LLM scripted to invent | 0 inventions got through in 19 attempts; 11/11 traps exact in every turn | met | [memory_traps.yaml](../evals/datasets/memory_traps.yaml) |
 | Two tabs at the same moment | 25 rounds of each race | two confirmations save the incident once in 25/25; a slow question never writes it back in 25/25; another user gets nothing in 25/25 | met | [test_memory_races.py](../tests/test_memory_races.py) |
-| Secrets and forgotten texts on the disk | the bytes of the database, its WAL and its index, after 409 turns with a secret | 0 of 57 seeded secrets found; 0 of 12 forgotten texts found after `/forget all` and `/end`, or a purge | met | [test_memory_bytes.py](../tests/test_memory_bytes.py) |
+| Secrets and forgotten texts on the disk | the bytes of the database, its WAL and its index, after 399 turns with a secret | 0 of 57 seeded secrets found; 0 of 12 forgotten texts found after `/forget all` and `/end`, or a purge | met | [test_memory_bytes.py](../tests/test_memory_bytes.py) |
 
 What the layer doesn't do is as important: [known limits](../docs/04-rules-spec.md#known-limits-of-the-memory-layer).
 

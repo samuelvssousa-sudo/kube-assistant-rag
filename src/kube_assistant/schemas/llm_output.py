@@ -49,6 +49,10 @@ class IncidentCandidate(StrictModel):
 MemoryCandidate = Annotated[ProfileCandidate | IncidentCandidate, Field(discriminator="kind")]
 
 
+class SummaryOutput(StrictModel):
+    summary: str                    # plain text, for the next turns of the model. Never shown to the user
+
+
 class LLMOutput(StrictModel):
     answer: str                     # Markdown. Cites with [1], incidents with [inc_0042]. No URLs
     citations: tuple[str, ...]      # chunk IDs: marker [n] points to citations[n-1]

@@ -66,14 +66,15 @@ def test_a_wrong_salt_is_refused_and_not_replaced(tmp_path: Path, content: str) 
 
 # --- the secrets -------------------------------------------------------------------------------------------------
 
-def test_what_the_model_wrote_is_redacted_again_in_the_trace_only(talk: Conversation) -> None:
-    """A real one can't: it reads the message after step 1. All the conversations of the golden set are searched in
-    test_memory_bytes.py."""
+def test_a_secret_that_the_model_writes_is_in_no_place(talk: Conversation) -> None:
+    """The guard takes it out of the answer (D94), and the trace takes it out of what the model wrote. All the conversations
+    of the golden set are searched in test_memory_bytes.py."""
     secret = "password=FAKE-hunter2-7f3a"
     command = ProposedCommand(command=f"kubectl create secret generic a --from-literal={secret}", purpose=secret)
     result = talk.say("why?", output(f"Use {secret}.", commands=(command,), incident_refs=(secret,)))
     assert "FAKE-hunter2" not in result.trace.model_dump_json() and "[REDACTED" in result.trace.llm.raw_output.answer
-    assert result.trace.guard and "FAKE-hunter2" in result.reply.text       # D26: the answer is the guard's
+    assert result.trace.guard and "[REDACTED" in result.reply.text and "FAKE-hunter2" not in result.reply.model_dump_json()
+    assert b"FAKE-hunter2" not in b"".join(path.read_bytes() for path in talk.path.parent.glob("memory.db*"))
 
 
 # --- the sink -------------------------------------------------------------------------------------------------------

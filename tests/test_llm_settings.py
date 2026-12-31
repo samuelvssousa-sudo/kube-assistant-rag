@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config" / "llm.yaml"
 PATTERNS = load_secret_patterns(ROOT / "config" / "secrets.yaml")
 TEXT = CONFIG.read_text(encoding="utf-8")
+PRICES = yaml.safe_load(TEXT)["prices"]
 # In pieces, so that no scanner of the repository takes them for real ones.
 FAKE_KEYS = {
     "anthropic": "sk-" + "ant-api03-FAKEkeyBODY0001-FAKEkeyBODY_0002",
@@ -33,7 +34,8 @@ def _load(folder: Path, text: str) -> LLMSettings:
 
 def test_the_file_loads() -> None:
     settings = load_llm_settings(CONFIG, PATTERNS)
-    assert settings.provider == "fake" and settings.api_key_env == "KUBE_ASSISTANT_LLM_KEY"
+    assert settings.provider == "openai" and settings.api_key_env == "OPENAI_API_KEY"
+    assert settings.spend_limit_usd < 10                # what the account has: the code stops first (D93)
     assert settings.worst_case_seconds == 57 <= settings.total_budget_seconds
 
 
@@ -42,10 +44,12 @@ def test_the_file_loads() -> None:
     ({"timeout_seconds": 20}, "63 s"),                          # the calls alone fit, and not with the waits
     ({"retries": 6}, "retries"), ({"retries": -1}, "retries"), ({"retries": 3}, "more than"),
     ({"provider": "acme"}, "provider"), ({"model": ""}, "model"), ({"model": "a b"}, "model"),
-    ({"temperature": 2.1}, "temperature"), ({"temperature": float("nan")}, "temperature"),
+    ({"reasoning_effort": "minimal"}, "reasoning_effort"), ({"temperature": 0}, "temperature"),
+    ({"spend_limit_usd": 0}, "spend_limit_usd"), ({"spend_limit_usd": float("inf")}, "spend_limit_usd"),
     ({"timeout_seconds": 0}, "timeout_seconds"), ({"total_budget_seconds": float("inf")}, "total_budget_seconds"),
     ({"max_output_tokens": 0}, "max_output_tokens"), ({"run_budget_usd": 0}, "run_budget_usd"),
-    ({"pricing": {"input_per_mtok": -1, "output_per_mtok": 0}}, "pricing.input_per_mtok"),
+    ({"prices": {**PRICES, "input": -1}}, "prices.input"), ({"prices": {**PRICES, "output": 0}}, "needs its prices"),
+    ({"prices": {name: value for name, value in PRICES.items() if name != "checked_on"}}, "prices.checked_on"),
     ({"api_key_env": "my-key"}, "api_key_env"), ({"key": "x"}, "key"),
 ])
 def test_a_file_that_makes_no_sense_is_refused(tmp_path: Path, change: dict, reason: str) -> None:
@@ -60,8 +64,8 @@ def test_the_exact_budget_is_enough(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("key", FAKE_KEYS.values(), ids=FAKE_KEYS.keys())
 @pytest.mark.parametrize("place", [
-    ("model: fake-1", "model: {key}"),
-    ("api_key_env: KUBE_ASSISTANT_LLM_KEY", "api_key_env: {key}"),
+    ("model: gpt-6-luna", "model: {key}"),
+    ("api_key_env: OPENAI_API_KEY", "api_key_env: {key}"),
     ("run_budget_usd: 2.00", "run_budget_usd: 2.00\napi_key: {key}"),
     ("version: 1", "version: 1    # my key: {key}"),                    # YAML doesn't even give the comments
     ("version: 1", "version: 1\n  '{key}"),                             # and here it can't be parsed
@@ -76,7 +80,7 @@ def test_a_key_pasted_in_the_file_is_refused_and_not_repeated(tmp_path: Path, ke
 
 def test_a_key_that_r4_does_not_know_is_not_repeated_either(tmp_path: Path) -> None:
     unknown = "unknownprovider0001 bodybodybody"
-    for old in ("model: fake-1", "api_key_env: KUBE_ASSISTANT_LLM_KEY"):
+    for old in ("model: gpt-6-luna", "api_key_env: OPENAI_API_KEY"):
         with pytest.raises(InvalidFileError) as error:
             _load(tmp_path, TEXT.replace(old, f"{old.partition(':')[0]}: {unknown}"))
         assert "unknownprovider" not in str(error.value)

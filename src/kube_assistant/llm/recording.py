@@ -19,7 +19,7 @@ from kube_assistant.llm.errors import NotRecorded, RecordingRefused
 from kube_assistant.llm.excerpt import secret_kinds
 from kube_assistant.llm.transport import Transport
 from kube_assistant.rules import SecretPatterns
-from kube_assistant.schemas.llm import LLMRequest, Message, RawResponse
+from kube_assistant.schemas.llm import LLMRequest, Message, Purpose, RawResponse, ReasoningEffort
 from kube_assistant.strict_model import StrictModel
 from kube_assistant.yaml_files import InvalidFileError
 
@@ -34,7 +34,8 @@ class RecordedRequest(StrictModel):
 
     provider: str
     model: str
-    temperature: float
+    purpose: Purpose
+    reasoning_effort: ReasoningEffort
     max_output_tokens: int
     schema_name: str
     schema_sha256: str
