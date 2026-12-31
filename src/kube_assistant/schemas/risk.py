@@ -22,6 +22,11 @@ class RiskLevel(StrEnum):
         """Numeric severity, so that "the highest level wins" (rule 1) is a plain ``max``."""
         return _RANK[self]
 
+    @property
+    def meaning(self) -> str:
+        """What a user reads next to the level."""
+        return _MEANING[self]
+
     def __lt__(self, other: object) -> bool:
         # Without this, StrEnum would compare alphabetically; it happens to match today,
         # but severity must not depend on how the labels are spelled.
@@ -46,3 +51,9 @@ class RiskLevel(StrEnum):
 
 
 _RANK: dict[RiskLevel, int] = {level: index for index, level in enumerate(RiskLevel)}
+_MEANING: dict[RiskLevel, str] = {
+    RiskLevel.L0: "read-only",
+    RiskLevel.L1: "changes your workloads",
+    RiskLevel.L2: "deletes or stops something",
+    RiskLevel.L3: "for the platform team",
+}

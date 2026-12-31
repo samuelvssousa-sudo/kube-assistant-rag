@@ -11,7 +11,8 @@ It only suggests commands; it never runs them or connects to a cluster.
 > place too: a held-out set of commands for the classifier, not run yet, and what the model reads (`context/`: the
 > system prompt, the delimited blocks, the token budget). One function runs a whole turn (`orchestrator/`), with
 > its failures and its trace. The transport of the real model (OpenAI, `gpt-6-luna`) is written, and five real
-> conversations with it are recorded, which the tests replay. There is no interface yet.
+> conversations with it are recorded, which the tests replay. There is a chat in the terminal; the one in the
+> browser comes next.
 
 ## Development
 
@@ -40,6 +41,20 @@ python -m kube_assistant.retrieval search "why is my pod in CrashLoopBackOff?"
 python -m kube_assistant.retrieval eval --split dev
 pytest -m slow                            # tests with the real model
 ```
+
+## The chat
+
+It needs the search index (above) and the key of the model (below).
+
+```shell
+python -m kube_assistant.app.cli            # ask; /help shows the commands of the session, and exit leaves
+python -m kube_assistant.app.cli --debug    # and after each reply: its trace ID, times, tokens and cost
+python -m kube_assistant.app.cli --spend    # what the project spent
+```
+
+A command that deletes something is not shown until you type the confirmation that the reply asks for, and nothing is ever
+run for you. The conversation stays on this machine, in `data/`, and what you type goes to OpenAI after the secrets that the
+rules recognize are taken out: it can miss one ([the limits](docs/04-rules-spec.md#known-limits-of-the-rules-layer)).
 
 ## The model
 

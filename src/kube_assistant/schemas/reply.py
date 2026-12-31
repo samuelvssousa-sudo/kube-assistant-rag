@@ -12,7 +12,7 @@ from kube_assistant.schemas.guard import NoticeKind, PendingType, ShownCommand
 from kube_assistant.schemas.llm_output import AnswerCoverage
 from kube_assistant.strict_model import StrictModel
 
-_ASKS = frozenset({NoticeKind.CONFIRMATION, NoticeKind.INCIDENT_CONFIRMATION})
+ASKS = frozenset({NoticeKind.CONFIRMATION, NoticeKind.INCIDENT_CONFIRMATION})
 
 
 class DegradedKind(StrEnum):
@@ -33,6 +33,7 @@ class Source(StrictModel):
 
     marker: int | None = Field(ge=1)        # `[n]` in the text. None: the model read it, and cited nothing (D89)
     url: str
+    title: str                              # of the page and its section: `Debug Pods › Events`
 
 
 class ConfirmationRequest(StrictModel):
@@ -60,6 +61,6 @@ class Reply(StrictModel):
             raise ValueError("an answer has its coverage")
         if self.coverage in ("full", "partial") and not self.sources:
             raise ValueError("an answer that used the documentation links to it (docs/03-evaluation.md §5)")
-        if any(notice.kind in _ASKS for notice in self.notices) != (self.confirmation is not None):
+        if any(notice.kind in ASKS for notice in self.notices) != (self.confirmation is not None):
             raise ValueError("a confirmation is asked for with its notice")
         return self

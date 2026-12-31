@@ -1,12 +1,12 @@
 """What the code of ``orchestrator/`` may be: it calls the other modules, in the order of §3, and has no rule of its own
 (docs/02-architecture.md §2, D84, D88)."""
 
-import ast
 import importlib
 import re
 from pathlib import Path
 
 import pytest
+from code_checks import imports, policies
 
 from kube_assistant import memory
 
@@ -16,32 +16,7 @@ MODULES = {path.stem: path.read_text(encoding="utf-8") for path in (SOURCE / "or
 A_TURN = ("turn", "query", "reply", "failures")         # what runs in a turn: the others are the start and the trace
 PACKAGES = ("rules", "memory", "retrieval", "context", "llm")
 SHARED = ("kube_assistant.schemas.", "kube_assistant.orchestrator", "kube_assistant.prompts", "kube_assistant.strict_model",
-          "kube_assistant.startup_error",          "kube_assistant.yaml_files")
-
-
-def imports(source: str) -> list[tuple[str, tuple[str, ...]]]:
-    found = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.ImportFrom):
-            found.append((node.module or "", tuple(alias.name for alias in node.names)))
-        elif isinstance(node, ast.Import):
-            found += [(alias.name, ()) for alias in node.names]
-    return found
-
-
-def policies(source: str) -> list[str]:
-    """What looks like a rule: a regex, a number, a list of words, a risk level."""
-    found = [f"imports {name}" for name, names in imports(source) if name in ("re", "regex") or "RiskLevel" in names]
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Constant) and type(node.value) in (int, float) and node.value not in (0, 1):
-            found.append(f"the number {node.value}")
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.fullmatch(r"L[0-3]", node.value):
-            found.append(f"the level {node.value}")
-        if isinstance(node, (ast.List, ast.Set, ast.Tuple)) and len(node.elts) > 1 and all(
-            isinstance(each, ast.Constant) and isinstance(each.value, str) for each in node.elts
-        ):
-            found.append(f"the words {[each.value for each in node.elts]}")
-    return found
+          "kube_assistant.startup_error", "kube_assistant.yaml_files")
 
 
 @pytest.mark.parametrize("name", A_TURN)
@@ -120,4 +95,4 @@ def test_there_is_one_way_to_play_a_turn() -> None:
     assert importers == []
     callers = {path.name for path, source in sources.items() if re.search(r"(?<!def )(?<!`)\brun_turn\(", source)
                and path.is_relative_to(SOURCE)}
-    assert callers == {"turns.py", "real_turns.py"}     # of the evaluation: with a scripted model, and with the real one
+    assert callers == {"turns.py", "real_turns.py", "session.py"}     # of the evaluation, with a scripted and a real model; of app/

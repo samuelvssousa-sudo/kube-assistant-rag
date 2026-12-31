@@ -38,7 +38,7 @@ PLANNED = {
     "evals/test_runs.jsonl": "the first test run writes it",
 }
 NOT_IN_GIT = {"data/traces/", "data/user_hash.salt", "data/llm_spend.jsonl", "data/experiments/", "data/index/", "data/snapshot/files/"}
-PACKAGES = ("rules", "schemas", "evals", "ingestion", "retrieval", "memory", "llm", "context", "orchestrator")          # `rules/x.py` is short for src/kube_assistant/...
+PACKAGES = ("rules", "schemas", "evals", "ingestion", "retrieval", "memory", "llm", "context", "orchestrator", "app")          # `rules/x.py` is short for src/kube_assistant/...
 
 
 # --- 1. decisions ------------------------------------------------------------------------------------

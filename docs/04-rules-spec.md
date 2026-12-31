@@ -170,13 +170,17 @@ Before the user's text reaches the LLM, memory or the trace, code replaces every
 - **Cost:** 1 MB of text shaped to make a regex backtrack (`password=` repeated, BEGIN without END, one huge line) takes under a second on the reference machine, and costs at most 3 times what 1 MB of ordinary text does (0.4 to 1.6 when measured): the test checks the ratio, which doesn't depend on the machine. Text made only of secrets costs about 20 µs per secret found (1 to 2 s for a MB with one every 11 to 26 bytes), and stays linear: 4 times the text costs about 4 times as much (the test allows 8; quadratic would be 16). A 4 KB message with 11 secrets costs at most 5 times what 4 KB of ordinary text does (1.2 to 2.6 when measured; 2 to 8 ms, depending on the load of the machine).
 - **Narrow:** on the 398 chunks of the documentation, nothing would be redacted; the 5 candidates are placeholders (`data/secrets_report.md`). The documentation and the LLM's output are never redacted ([D26](02-architecture.md#8-open-decisions)).
 
-What it doesn't detect is in the [known limits](#known-limits-of-the-rules-layer), K8 to K13. A `token:` in YAML outside `users:` is caught, but named `password_assignment`.
+What it doesn't detect is in the [known limits](#known-limits-of-the-rules-layer), K8 to K12 and K50. A `token:` in YAML outside `users:` is caught, but named `password_assignment`.
 
 ---
 
 ## Known limits of the rules layer
 
 What the layer doesn't do, in one place. "Measured" says where a change would show: a test that fails when the limit disappears, a case of a golden set, or a metric of the [evaluation plan](03-evaluation.md#21-metric-table).
+
+**A number is never used again:** the history of the project cites it. A new limit gets the next one, in the table of its layer.
+
+Retired limits: **K13** (a credential that the model makes up reaches the user) and **K48** (a key that the model writes is shown and stored), both solved by [D94](02-architecture.md#8-open-decisions).
 
 | | Rule | What passes, or is wrong | Why it is accepted | Measured | What would fix it |
 |---|---|---|---|---|---|
@@ -192,7 +196,7 @@ What the layer doesn't do, in one place. "Measured" says where a change would sh
 | **K10** | R4 | Passwords of other commands: `mysql -pSECRET`, `helm registry login -p`, `skopeo --creds user:pass`. | Each needs a pattern tied to its command, as `docker login -p` has. | `tests/test_known_limits.py`; evaluation §5 | One pattern each in `config/secrets.yaml` |
 | **K11** | R4 | A URL password with a raw `/` in it. | The `/` ends the host part of a URL. | `tests/test_known_limits.py`; evaluation §5 | Nothing: such a URL is invalid, the `/` must be encoded |
 | **K12** | R4 | The base64 of a secret, outside a Secret and with no key that names it. | It looks like a digest or a certificate. | `tests/test_known_limits.py`; evaluation §5 | Entropy detection, with its own false positives |
-| **K13** | R4 | In an answer, `Secret:` or `password:` and then words loses the rest of the line, as if it were a value: *"- Secret: an object that stores a password"*. So does an example manifest with a value that isn't a placeholder. | The guard uses the patterns of the input ([D94](02-architecture.md#8-open-decisions)), which prefer to take out too much. The mark shows that something was taken out. | `tests/test_known_limits.py`; metric 8 | A pattern that tells a value from a sentence, measured on real answers (step 8.6) |
+| **K50** | R4 | In an answer, `Secret:` or `password:` and then words loses the rest of the line, as if it were a value: *"- Secret: an object that stores a password"*. So does an example manifest with a value that isn't a placeholder. | The guard uses the patterns of the input ([D94](02-architecture.md#8-open-decisions)), which prefer to take out too much. The mark shows that something was taken out. | `tests/test_known_limits.py`; metric 8 | A pattern that tells a value from a sentence, measured on real answers (step 8.6) |
 | **K14** | Step 1c | A copied message without any signal counts as typed: *"command terminated with exit code 137"*. | Nothing in the text says it was pasted ([D38](02-architecture.md#8-open-decisions)). | `known-limit` cases of `evals/datasets/pasted.yaml`; metric 12 | The UI can tell a paste from typing |
 | **K15** | Step 1c | A paste inside a Markdown quote (`> NAME READY`) counts as typed. | Rare, and a quote is also how people cite each other. | `known-limit` cases of `evals/datasets/pasted.yaml` | Reading the lines without their `>` |
 | **K16** | Step 1c | A question stuck to the end of a paste, with no blank line, is taken as part of it. | It looks like an injected line, and that mistake is worse (D38). | `dev-013` of `evals/datasets/pasted.yaml`; metric 8 | The UI, as K15; until then, the prompt says that the question can be there |
@@ -253,5 +257,13 @@ What a whole turn doesn't do, in the same form and with the same numbering ([D84
 | **K43** | Query | A recurrence cue is a word, whatever it means: *"How do I roll back a Deployment?"*, as the first message of a session, also searches for the last incident. | It only adds terms to the search ([D85](02-architecture.md#8-open-decisions)); the message is still first in it, and the model gets that incident anyway. | `tests/test_known_limits.py`; Recall@5, metric 13 | Another list in `config/query.yaml`, or the rewriting of [D2](02-architecture.md#8-open-decisions) |
 | **K44** | Query | A session command or a `confirm` among the last 2 turns takes the place of a question in the query. | Every stored turn is a turn ([D60](02-architecture.md#8-open-decisions)), and nothing in it says who answered. | `tests/test_known_limits.py` | A mark on the stored turn |
 | **K45** | Trace | A secret that the model writes with nothing around it stays in the trace: one line of a key, a bare password. | The model only reads redacted text, so it has none to write but one that R4 missed in the message (K8 to K12). | `tests/test_known_limits.py` | Nothing in code |
-| **K46** | Trace | The files of `data/traces/` have the redacted question and the answer, and outlive the session, `/forget` and `/end`. | Nobody uses it yet. It must be closed before the app has users (§4 of the [architecture](02-architecture.md#4-memory)). | Not measured | Deleting the traces of a session with it, or keeping only the metadata |
+| **K46** | Trace | The files of `data/traces/` have the redacted question and the answer, and outlive the session, `/forget` and `/end`. | Only who runs it on this machine uses it. It must be closed before the app has other users (§4 of the [architecture](02-architecture.md#4-memory)). | Not measured | Deleting the traces of a session with it, or keeping only the metadata |
 | **K47** | Links | When the model cites nothing, the links are to all the pages it read, also those that the answer didn't use. | The attribution is not left to the model ([D89](02-architecture.md#8-open-decisions)), and these links have no number. | `tests/test_known_limits.py`; metric 3 | A model that always cites |
+
+## Known limits of the interfaces
+
+In the same form and with the same numbering ([D95 to D99](02-architecture.md#8-open-decisions)).
+
+| | Part | What passes, or is wrong | Why it is accepted | Measured | What would fix it |
+|---|---|---|---|---|---|
+| **K49** | CLI | A text of several lines, as a pasted log, is a message for each line: each one is a turn, with its call to the model. | A terminal doesn't say that a text was pasted, and the chat in the browser takes it whole ([D97](02-architecture.md#8-open-decisions)). | `tests/test_app_cli.py` | A line with `"""` that opens and closes a message of several lines: it marks the input, so it is no rule |

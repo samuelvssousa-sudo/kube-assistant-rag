@@ -37,5 +37,7 @@ def _sources(answer: GuardedAnswer, passages: Sequence[Chunk]) -> list[Source]:
     """The page of each `[n]`. An answer that says it used the documentation and cites nothing gets the pages that the
     model read, without a number: the attribution is not left to the model (D89)."""
     if answer.citations or answer.coverage == "none":
-        return [Source(marker=each.marker, url=each.url) for each in answer.citations]
-    return [Source(marker=None, url=url) for url in dict.fromkeys(chunk.url for chunk in passages)]
+        titles = {chunk.chunk_id: chunk.title for chunk in passages}
+        return [Source(marker=each.marker, url=each.url, title=titles.get(each.chunk_id, each.url)) for each in answer.citations]
+    pages = {chunk.url: chunk.title for chunk in reversed(passages)}               # of two with one address, the first
+    return [Source(marker=None, url=url, title=pages[url]) for url in dict.fromkeys(chunk.url for chunk in passages)]

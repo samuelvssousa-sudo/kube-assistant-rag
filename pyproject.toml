@@ -21,6 +21,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8",       # pytest.Metafunc, --import-mode=importlib, Python 3.12 support
+    "markdown-it-py[linkify]>=4",   # reads what the render writes, as a browser would (D96)
     "ruff>=0.6",       # `ruff check` before each commit; the `lint` table below needs 0.2+
 ]
 

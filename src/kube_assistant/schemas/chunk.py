@@ -80,6 +80,11 @@ class Chunk(BaseModel):
     min_version: str | None = Field(default=None, pattern=VERSION_PATTERN)
     text: str = Field(min_length=1)                                   # context header + Markdown
 
+    @property
+    def title(self) -> str:
+        """The context header: the path of titles, `Debug Pods › Events`."""
+        return self.text.split("\n", 1)[0]
+
     @model_validator(mode="after")
     def _id_and_url_follow_the_first_section(self) -> Chunk:
         first = self.section_anchors[0]

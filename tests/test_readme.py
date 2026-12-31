@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from kube_assistant.ingestion.attribution import ATTRIBUTION, LICENSE_URL, TRADEMARK_NOTICE
+from kube_assistant.ingestion.attribution import TRADEMARK_NOTICE
+from kube_assistant.schemas.attribution import ATTRIBUTION, LICENSE_URL
 
 README = Path(__file__).resolve().parents[1] / "README.md"
 

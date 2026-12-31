@@ -1,7 +1,7 @@
 """data/SOURCE.md: attribution, origin and changes of the documentation content (CC BY 4.0).
 
 The attribution sentence is the exact one of the compliance requirements
-(docs/03-evaluation.md §5); the README and the chat UI footer must use this same constant.
+(docs/03-evaluation.md §5), in `schemas/attribution.py`.
 """
 
 from __future__ import annotations
@@ -9,10 +9,9 @@ from __future__ import annotations
 from collections import Counter
 
 from kube_assistant.ingestion.snapshot import KnowledgeBaseSource, SnapshotManifest
+from kube_assistant.schemas.attribution import ATTRIBUTION, LICENSE_URL
 from kube_assistant.schemas.release import KubernetesRelease
 
-ATTRIBUTION = "© 2026 The Kubernetes Authors | Documentation Distributed under CC BY 4.0"
-LICENSE_URL = "https://creativecommons.org/licenses/by/4.0/"
 TRADEMARK_NOTICE = (
     "Kubernetes is a registered trademark of The Linux Foundation. This project is not "
     "affiliated with, endorsed by or sponsored by The Linux Foundation or the Kubernetes project."

@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from kube_assistant.ingestion.attribution import ATTRIBUTION, LICENSE_URL
 from kube_assistant.ingestion.cli import main
 from kube_assistant.ingestion.snapshot import EXAMPLES_DIR, SITE_CONFIG_PATH
+from kube_assistant.schemas.attribution import ATTRIBUTION, LICENSE_URL
 
 COMMIT = "674d4748c5431a8aceea30e883d35d1c4b1dba48"
 COMMIT_DATE = "2026-12-17T14:19:59Z"

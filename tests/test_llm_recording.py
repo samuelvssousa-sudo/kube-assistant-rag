@@ -185,7 +185,7 @@ FAILURES = {
 }
 
 
-# A valid output with a key is the answer itself, which is of the rules layer (K13). Recording it is not.
+# A valid output with a key is the answer itself, which is of the rules layer (D94). Recording it is not.
 @pytest.mark.parametrize("name, recorded", [
     (name, recorded) for name in FAILURES for recorded in (False, True) if recorded or name != "recorded-secret"])
 def test_the_key_is_written_nowhere(
