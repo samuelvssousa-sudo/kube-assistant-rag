@@ -10,8 +10,8 @@ It only suggests commands; it never runs them or connects to a cluster.
 > conversation, and the commands `/memory`, `/forget` and `/end`). What v0.1 needs before the LLM is in
 > place too: a held-out set of commands for the classifier, not run yet, and what the model reads (`context/`: the
 > system prompt, the delimited blocks, the token budget). One function runs a whole turn (`orchestrator/`), with
-> its failures and its trace. The transport of the real model (OpenAI, `gpt-6-luna`) is written and tested with no
-> network, and **no real answer was recorded yet**. There is no interface either.
+> its failures and its trace. The transport of the real model (OpenAI, `gpt-6-luna`) is written, and five real
+> conversations with it are recorded, which the tests replay. There is no interface yet.
 
 ## Development
 
@@ -54,7 +54,9 @@ python -m kube_assistant.llm.spend                  # what the project spent
 ```
 
 **The code stops at US$ 9**, over all the runs: before each call, it adds what was spent and the most that the call can
-cost ([D93](docs/02-architecture.md#8-open-decisions)).
+cost ([D93](docs/02-architecture.md#8-open-decisions)). In the recording of 2026-12-30, a turn cost between US$ 0.00009 and
+US$ 0.0003, and took 1 to 4 seconds. Most of its input came from the provider's cache: without it, a turn costs about
+US$ 0.0007. Five conversations show that the model follows the contract, and not how good its answers are.
 
 ## Retrieval experiments
 

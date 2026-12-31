@@ -17,23 +17,19 @@ from kube_assistant.schemas.llm_output import LLMOutput, ProposedCommand, Summar
 from kube_assistant.startup_error import StartupError
 
 each_question = pytest.mark.parametrize("question", QUESTIONS, ids=[each.id for each in QUESTIONS])
-recorded = pytest.mark.skipif(not RECORDING.exists(), reason="not recorded yet: python -m kube_assistant.evals.real_turns --record")
 
 
-@recorded
 @each_question
 def test_the_real_model_follows_the_contract(question) -> None:
     result = real_turns.play(question, ReplayTransport(RECORDING))
     assert real_turns.problems(question, result) == [], result.reply.text
 
 
-@recorded
 def test_the_real_summary_is_one() -> None:
     summary = real_turns.summarize(ReplayTransport(RECORDING))
     assert "payments-api" in summary and "512Mi" in summary and 0 < len(summary) <= 1500
 
 
-@recorded
 def test_the_recording_is_of_the_model_of_the_settings() -> None:
     calls = read_recording(RECORDING)
     assert len(calls) == len(QUESTIONS) + 1 and {each.request.model for each in calls} == {SETTINGS.model}
