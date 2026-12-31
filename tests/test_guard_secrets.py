@@ -56,7 +56,7 @@ def test_a_secret_that_the_guard_puts_together_is_not_shown(monkeypatch) -> None
 
 
 def test_a_key_is_not_shown_nor_stored_nor_sent_back(tmp_path: Path) -> None:
-    """It was the limit K48: the next turn sent it to the model again."""
+    """Before D94, the next turn sent it to the model again."""
     talk = Conversation(tmp_path / "memory.db")
     with talk.store:
         first = talk.say("why?", output(f"Use {KEY} [1]."))

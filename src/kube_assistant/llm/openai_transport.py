@@ -42,7 +42,11 @@ class OpenAITransport:
         highest = highest_cost_usd(request, self._prices)
         if not self._fits(highest):
             raise TransportError("spend_limit")
-        response, error = _within(timeout, lambda: self._ask(request, timeout))
+        try:
+            response, error = _within(timeout, lambda: self._ask(request, timeout))
+        except BaseException:                   # Ctrl+C: the call goes on without us, and may be billed
+            self._ledger.record(request, highest, None, highest)
+            raise
         if error is not None and error.status_code is not None:
             self._ledger.release(highest)
             raise error

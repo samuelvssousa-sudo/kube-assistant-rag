@@ -22,7 +22,7 @@ from typing import Protocol
 from pydantic import BaseModel, Field
 
 from kube_assistant.context import ContextSettings, load_context_settings, summary_messages
-from kube_assistant.llm import LLM, LLMClient, Transport, load_llm_settings
+from kube_assistant.llm import LLM, LLMClient, Transport, load_llm_settings, make_transport
 from kube_assistant.memory import MemorySettings, MemoryStore, MemoryStoreError, Summarize, load_memory_settings
 from kube_assistant.orchestrator.query import QuerySettings, load_query_settings
 from kube_assistant.orchestrator.traces import JsonlTraces, TraceSink, load_salt, user_hash
@@ -107,10 +107,11 @@ def random_ids() -> Ids:
 
 
 def build_services(
-    root: Path, *, transport: Transport, retriever: Retriever | None = None, summarize: Summarize | None = None,
+    root: Path, *, transport: Transport | None = None, retriever: Retriever | None = None, summarize: Summarize | None = None,
 ) -> Services:
-    """``root``: the folder with ``config/``, ``data/`` and ``prompts/``. Raises StartupError, and nothing else, for a file
-    that is missing or wrong, a draft prompt, an index that isn't of these chunks, or a database that can't be opened."""
+    """``root``: the folder with ``config/``, ``data/`` and ``prompts/``. ``transport``: by default, the one of the
+    provider in ``config/llm.yaml``, with its key. Raises StartupError, and nothing else, for a file
+    that is missing or wrong, a key that is missing, a draft prompt, an index that isn't of these chunks, or a database that can't be opened."""
     try:
         return _build(root, transport, retriever, summarize)
     except InvalidFileError as error:
@@ -122,7 +123,8 @@ def build_services(
     raise StartupError(problem)
 
 
-def _build(root: Path, transport: Transport, retriever: Retriever | None, summarize: Summarize | None) -> Services:
+def _build(root: Path, transport: Transport | None, retriever: Retriever | None,
+           summarize: Summarize | None) -> Services:
     config = root / "config"
     patterns = load_secret_patterns(config / "secrets.yaml")
     rules = load_rules(config / "rules.yaml")
@@ -136,6 +138,8 @@ def _build(root: Path, transport: Transport, retriever: Retriever | None, summar
             git_sha=_git_sha(root), prompt=prompt.sha256, rules_yaml=_sha256(config / "rules.yaml"),
             snapshot_commit=load_yaml_model(root / "data" / "snapshot" / "manifest.yaml", _Snapshot).commit, model=llm.model),
     )
+    if transport is None:
+        transport = make_transport(root, llm)       # before the index, which takes longer to open
     if retriever is None:
         index = open_index(root / "data" / "chunks.jsonl", root / "data" / "index", settings.retrieval)
         embedder = FastEmbedEmbedder(settings.retrieval.embedding, allow_download=False)

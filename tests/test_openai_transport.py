@@ -1,6 +1,7 @@
 """The transport of OpenAI (docs/02-architecture.md D90 to D93): its real SDK, with an HTTP layer that answers what the
 provider would. No network and no key."""
 
+import _thread
 import json
 import time
 from pathlib import Path
@@ -195,6 +196,23 @@ def test_a_late_answer_is_a_timeout_of_the_whole_call(ledger: Ledger) -> None:
     assert time.monotonic() - began < 1.2
     (line,) = read_ledger(ledger.path)
     assert not line.answered and line.cost_usd > 0
+
+
+def test_a_call_that_ctrl_c_interrupts_counts_as_its_most(ledger: Ledger) -> None:
+    """The interruption is of the thread that waits, as the one of a terminal, and not of the one that calls. The provider
+    may have billed the call, and the process is about to end with the reservation (D93)."""
+    class Interrupted(Provider):
+        def __call__(self, request: httpx2.Request) -> httpx2.Response:
+            _thread.interrupt_main()
+            return super().__call__(request)
+
+    provider = Interrupted(0.2)
+    with pytest.raises(KeyboardInterrupt):
+        call(provider, ledger)
+    assert len(provider.requests) == 1                      # and no other try
+    (line,) = read_ledger(ledger.path)
+    assert not line.answered and line.input_tokens == 0
+    assert line.cost_usd > SETTINGS.max_output_tokens * SETTINGS.prices.output / 1_000_000
 
 
 # --- the money (D93) ---------------------------------------------------------------------------------------------

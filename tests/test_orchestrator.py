@@ -73,7 +73,7 @@ def test_the_query_follows_its_file(tmp_path: Path) -> None:
 def test_a_turn_from_the_question_to_the_links(talk: Conversation) -> None:
     result = talk.say("Why does web-1 restart?", output(commands=(LOGS, RESTART)))
     assert result.reply == Reply(
-        kind="answer", text="Look at the events [1].", coverage="full", sources=(Source(marker=1, url=PASSAGE.url),),
+        kind="answer", text="Look at the events [1].", coverage="full", sources=(Source(marker=1, url=PASSAGE.url, title="Debug Pods › Events"),),
         commands=({**dict(LOGS), "level": "L0"}, {**dict(RESTART), "level": "L1"}))
     assert "Why does web-1 restart?" in talk.sent and PASSAGE.text in talk.sent
     assert [turn.user for turn in talk.store.turns("s1", 1, 9)] == ["Why does web-1 restart?"]
@@ -127,7 +127,7 @@ def test_nothing_found_reaches_the_model_and_the_guard_replaces_what_it_claims(t
 def test_an_answer_that_used_the_documentation_always_links_to_it(talk: Conversation, citations: tuple, coverage: str) -> None:
     chunks = [PASSAGE, golden.RESTARTS, PASSAGE.model_copy(update={"chunk_id": "debug-pods:events:1"})]
     result = talk.say("why?", output("Look at the events.", citations=citations, coverage=coverage), chunks=chunks)
-    assert result.reply.sources == (Source(marker=None, url=PASSAGE.url), Source(marker=None, url=golden.RESTARTS.url))
+    assert result.reply.sources == (Source(marker=None, url=PASSAGE.url, title=PASSAGE.title), Source(marker=None, url=golden.RESTARTS.url, title=golden.RESTARTS.title))
 
 
 def test_an_answer_that_did_not_use_it_has_no_link(talk: Conversation) -> None:

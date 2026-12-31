@@ -48,6 +48,9 @@ PATTERNS = load_secret_patterns(ROOT / "config" / "secrets.yaml")
 PROFILE = load_memory_settings(ROOT / "config" / "memory.yaml").profile
 
 
+RETIRED = {"K13": "D94", "K48": "D94"}               # it only grows
+
+
 def level(command: str) -> str:
     return classify(command, RULES).level
 
@@ -230,11 +233,26 @@ LIMITS = {
             query("How do I roll out a Deployment?") == "How do I roll out a Deployment?"],
     "K44": [query("and now?", "/memory", "cancel") == "and now?\ncancel\n/memory"],
     "K45": ["hunter2" in traced("it is FAKE-hunter2"), "hunter2" not in traced("password: FAKE-hunter2")],
-    "K13": [redacts("- Secret: an object that stores a password"), not redacts("A Secret is an object that stores a password."),
+    "K50": [redacts("- Secret: an object that stores a password"), not redacts("A Secret is an object that stores a password."),
             not redacts("password: <your-password>")],
     "K47": [linked(citations=()) == [(None, PASSAGE.url), (None, golden.MEMORY.url)],
             linked(citations=(PASSAGE.chunk_id,)) == [(1, PASSAGE.url)]],
 }
+
+
+def retired(text: str) -> dict[str, str]:
+    """The limits that are no more, and the decision that solved each one."""
+    (line,) = re.findall(r"^Retired limits: .*$", text, flags=re.MULTILINE)
+    solved = re.findall(r"\*\*(K\d+)\*\*|\[(D\d+)\]", line)
+    found, waiting = {}, []
+    for limit, decision in solved:
+        if limit:
+            waiting.append(limit)
+        else:
+            found |= dict.fromkeys(waiting, decision)
+            waiting = []
+    assert not waiting, f"nothing says what solved {waiting}"
+    return found
 
 
 def limits_table() -> dict[str, list[str]]:
@@ -252,7 +270,9 @@ def test_the_limit_is_still_there(limit: str) -> None:
 def test_every_limit_has_its_line_and_says_where_it_is_measured() -> None:
     table = limits_table()
     # By number, not by place: a limit found later goes to the table of its layer.
-    assert sorted(table, key=lambda limit: int(limit[1:])) == [f"K{number}" for number in range(1, len(table) + 1)]
+    gone = retired((ROOT / "docs" / "04-rules-spec.md").read_text(encoding="utf-8"))
+    assert gone == RETIRED, "a number that left the table is retired, and never used again"
+    assert sorted([*table, *gone], key=lambda limit: int(limit[1:])) == [f"K{number}" for number in range(1, len(table) + len(gone) + 1)]
     for limit, cells in table.items():
         assert len(cells) == 5 and all(cell.strip() for cell in cells), limit      # rule, what, why, measured, fix
     assert {limit for limit, cells in table.items() if "tests/test_known_limits.py" in cells[3]} == set(LIMITS)

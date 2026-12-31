@@ -9,13 +9,13 @@ is the same in every case, so it has one file.
 
 from __future__ import annotations
 
-import argparse
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
 from kube_assistant.context.assemble import Assembled, assemble, summary_messages
 from kube_assistant.context.settings import ContextSettings, fixed_texts, load_context_settings
+from kube_assistant.golden_files import command, differences, write
 from kube_assistant.llm import load_llm_settings
 from kube_assistant.prompts import load_prompt
 from kube_assistant.rules import load_secret_patterns, preprocess, version_facts
@@ -165,31 +165,16 @@ def golden_files() -> dict[str, bytes]:
 
 
 def problems(folder: Path = FOLDER) -> list[str]:
-    expected = golden_files()
-    kept = {path.name: path.read_bytes() for path in folder.glob("*")}
-    return sorted(name for name in expected.keys() | kept.keys() if expected.get(name) != kept.get(name))
+    return differences(folder, golden_files())
 
 
 def update(folder: Path = FOLDER) -> None:
-    folder.mkdir(parents=True, exist_ok=True)
-    expected = golden_files()
-    for name, content in expected.items():
-        (folder / name).write_bytes(content)
-    for path in folder.glob("*.txt"):
-        if path.name not in expected:
-            path.unlink()                       # of a case that is gone
+    write(folder, golden_files())
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m kube_assistant.context.golden", description="The golden prompts (D83).")
-    parser.add_argument("--update", action="store_true", help="write the files, and read their diff before a commit")
-    different = problems()
-    if parser.parse_args(arguments).update:
-        update()
-        print(f"updated: {', '.join(different) or 'nothing'}")
-        return 0
-    print(f"different: {', '.join(different)}" if different else "ok")
-    return 1 if different else 0
+    return command(arguments, module="kube_assistant.context.golden", about="The golden prompts (D83).", problems=problems,
+                   update=update)
 
 
 if __name__ == "__main__":
