@@ -14,7 +14,7 @@ from timing import GROWTH_BOUND, growth
 from kube_assistant.evals.incident_cases import load_incident_dataset
 from kube_assistant.evals.incident_runs import Outcome, run_all
 from kube_assistant.memory import check_incident, incident_updates
-from kube_assistant.memory.incidents import relevant_incidents
+from kube_assistant.memory.incidents import referred_incidents, relevant_incidents
 from kube_assistant.rules import incident_confirmation, preprocess
 from kube_assistant.rules.answer_text import read_answer
 from kube_assistant.rules.classifier import classify
@@ -23,6 +23,7 @@ from kube_assistant.rules.guard_commands import text_commands
 from kube_assistant.rules.guard_notices import reply
 from kube_assistant.schemas.guard import NoticeKind, PendingIncident
 from kube_assistant.schemas.incident import Incident, IncidentDraft, IncidentRejection, RejectedIncident
+from kube_assistant.schemas.memory import Turn
 from kube_assistant.schemas.profile import UserMessage
 from kube_assistant.schemas.risk import RiskLevel
 
@@ -236,6 +237,16 @@ def test_the_incidents_of_the_named_service_or_the_newest() -> None:
     assert ids("db and\nPayments-API") == ["inc_0005", "inc_0003"]
     assert ids("it's happening again") == ["inc_0006", "inc_0005", "inc_0004"]
     assert relevant_incidents([], "web") == ()
+
+
+def test_a_cue_refers_to_an_incident_only_in_the_first_message_of_a_session() -> None:
+    history, cues = [saved(2), saved(1)], ("again",)
+    earlier = [Turn(number=1, user="why?", assistant="OK.")]
+    assert referred_incidents(history, "it fails AGAIN", (), cues) == (history[0],)
+    assert referred_incidents(history, "it fails AGAIN", earlier, cues) == ()           # of the conversation
+    named = referred_incidents(history, f"{history[1].service} fails", (), cues)
+    assert history[1] in named and referred_incidents(history, f"{history[1].service} fails", earlier, cues) == named
+    assert referred_incidents(history, "it fails", (), cues) == referred_incidents([], "again", (), cues) == ()
 
 
 # --- cost ------------------------------------------------------------------------------------------------

@@ -86,6 +86,12 @@ def assemble(
     )
 
 
+def summary_messages(previous: Summary | None, turns: Sequence[Turn], prompt: Prompt) -> tuple[Message, ...]:
+    """What the model reads to summarize ``turns``. They are data here too, with the same blocks (D81)."""
+    blocks = [*_summary(previous), *_conversation(turns)]
+    return (Message(role="system", content=prompt.text), Message(role="user", content="\n\n".join(text for _, text in blocks)))
+
+
 def _sha256(messages: Sequence[Message]) -> str:
     """As a recording writes them (llm/recording.py)."""
     text = json.dumps([each.model_dump(mode="json") for each in messages], sort_keys=True, ensure_ascii=False,

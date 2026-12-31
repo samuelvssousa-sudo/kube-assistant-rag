@@ -14,7 +14,7 @@ from pydantic import AwareDatetime, Field, model_validator
 
 from kube_assistant.schemas.chunk import VERSION_PATTERN, Chunk
 from kube_assistant.schemas.incident import IncidentDraft
-from kube_assistant.schemas.llm_output import AnswerCoverage
+from kube_assistant.schemas.llm_output import AnswerCoverage, MemoryCandidate
 from kube_assistant.schemas.retrieval import Coverage
 from kube_assistant.schemas.risk import RiskLevel
 from kube_assistant.schemas.version_fact import VersionFact
@@ -167,6 +167,7 @@ class GuardCheck(StrEnum):
     VERSION = "version"
     INCIDENT = "incident"
     COVERAGE = "coverage"
+    SECRET = "secret"
 
 
 class GuardReason(StrEnum):
@@ -182,6 +183,7 @@ class GuardReason(StrEnum):
     UNSUPPORTED_VERSION = "unsupported_version"
     UNKNOWN_INCIDENT = "unknown_incident"
     NO_COVERAGE = "no_coverage"                         # `coverage_code = none` (D18)
+    SECRET = "secret"                                   # R4 on what the model wrote (D94)
 
     @property
     def check(self) -> GuardCheck:
@@ -200,6 +202,7 @@ _CHECK: dict[GuardReason, GuardCheck] = {
     GuardReason.UNSUPPORTED_VERSION: GuardCheck.VERSION,
     GuardReason.UNKNOWN_INCIDENT: GuardCheck.INCIDENT,
     GuardReason.NO_COVERAGE: GuardCheck.COVERAGE,
+    GuardReason.SECRET: GuardCheck.SECRET,
 }
 
 
@@ -209,23 +212,27 @@ class GuardAction(StrEnum):
     ESCALATED = "escalated"                 # removed, with the escalation notice
     OMITTED = "omitted"                     # removed: over the group limit
     REPLACED = "replaced"                   # coverage `none`: the coverage, or the whole answer (D18)
+    REDACTED = "redacted"                   # a secret, for its mark
     LOGGED = "logged"                       # recorded and left as it was (configuration A)
 
 
 class GuardEvent(StrictModel):
     """One thing the guard removed, changed or (configuration A) only recorded."""
 
-    where: Literal["answer", "citations", "cited_urls", "commands", "purpose", "coverage", "incident_refs"]
+    where: Literal[
+        "answer", "citations", "cited_urls", "commands", "purpose", "coverage", "incident_refs", "memory_candidates"]
     action: GuardAction
     reason: GuardReason
-    detail: str = Field(min_length=1)       # exactly what the LLM wrote there
+    detail: str = Field(min_length=1)       # exactly what the LLM wrote there, but for a secret: its mark
     explanation: tuple[str, ...] = ()       # for a command: the reasons of the R1 classifier
 
 
 class GuardResult(StrictModel):
-    """What step 8 returns: the answer for the user, and the events for the trace, by position."""
+    """What step 8 returns: the answer for the user, the proposals for the memory, which step 9 judges, and the events for
+    the trace, by position."""
 
     answer: GuardedAnswer
+    memory_candidates: tuple[MemoryCandidate, ...]      # as the LLM wrote them, with no secret
     events: tuple[GuardEvent, ...]
 
 

@@ -10,9 +10,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from pydantic import BaseModel
+
 from kube_assistant.llm.errors import ScriptExhausted, TransportError
 from kube_assistant.schemas.llm import Finish, LLMRequest, RawResponse
-from kube_assistant.schemas.llm_output import LLMOutput
 
 
 @dataclass(frozen=True)
@@ -27,7 +28,7 @@ class Reply:
 class Fail:
     """A timeout takes all the time that the call had. The others take none, but inside a ``Slow``."""
 
-    kind: Literal["timeout", "connection", "status"]
+    kind: Literal["timeout", "connection", "status", "quota", "spend_limit"]
     status: int | None = None
     retry_after: float | None = None
 
@@ -84,6 +85,6 @@ class ScriptedTransport:
         raise TransportError(step.kind, step.status, step.retry_after)
 
 
-def scripted_outputs(*outputs: LLMOutput) -> ScriptedTransport:
+def scripted_outputs(*outputs: BaseModel) -> ScriptedTransport:
     """One reply for each, as the model would write it."""
     return ScriptedTransport([Reply(output.model_dump_json()) for output in outputs])

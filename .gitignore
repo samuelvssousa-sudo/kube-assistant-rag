@@ -12,7 +12,13 @@ __pycache__/
 # Generated artifacts (rebuilt from the pinned snapshot / produced at runtime)
 data/index/
 *.sqlite
-traces/
+*.sqlite-wal
+*.sqlite-shm
+data/traces/
+# The salt of the hash of a user in the traces (orchestrator/traces.py): of this machine only
+data/user_hash.salt
+# What the project spent on the LLM (llm/ledger.py)
+data/llm_spend.jsonl
 
 # Raw snapshot files: reproducible from data/snapshot/manifest.yaml (python -m kube_assistant.ingestion fetch)
 data/snapshot/files/

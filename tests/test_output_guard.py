@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATASET = load_guard_dataset(ROOT / "evals" / "datasets" / "guard.yaml")
 DEV = DATASET.split("dev")
 dev_case = pytest.mark.parametrize("case", DEV, ids=[case.id for case in DEV])
+PATTERNS = guard_report.PATTERNS
 TOKEN, ACTION_ID, NOW = guard_report.TOKEN, guard_report.ACTION_ID, guard_report.NOW
 
 
@@ -46,7 +47,7 @@ def rules(rules_path: Path) -> RuleSet:
 
 
 def run(output: LLMOutput, context: GuardContext, rules: RuleSet) -> GuardResult:
-    return guard(output, context, rules=rules, new_token=lambda: TOKEN, new_action_id=lambda: ACTION_ID, now=lambda: NOW)
+    return guard(output, context, rules=rules, patterns=PATTERNS, new_token=lambda: TOKEN, new_action_id=lambda: ACTION_ID, now=lambda: NOW)
 
 
 def run_case(case: GuardCase, chunks: dict[str, Chunk], rules: RuleSet) -> GuardResult:

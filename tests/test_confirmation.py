@@ -6,10 +6,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from memory_helpers import PATTERNS, RULES
 from pydantic import TypeAdapter, ValidationError
 
 from kube_assistant.evals import confirmation_runs as runs
 from kube_assistant.evals.confirmation_cases import ConfirmationCase, load_confirmation_dataset
+from kube_assistant.evals.sessions import temporary_store
+from kube_assistant.memory import load_memory_settings
 from kube_assistant.rules.confirmation import offer, on_message
 from kube_assistant.rules.guard_notices import confirmation, reply
 from kube_assistant.schemas.confirmation import (
@@ -26,6 +29,7 @@ from kube_assistant.schemas.guard import HeldCommand, PendingAction
 ROOT = Path(__file__).resolve().parents[1]
 DEV = load_confirmation_dataset(ROOT / "evals" / "datasets" / "confirmations.yaml").split("dev")
 START = datetime(2026, 1, 1, tzinfo=UTC)
+MEMORY = load_memory_settings(ROOT / "config" / "memory.yaml")
 
 # Written here again: a change of wording must be a decision, not a side effect.
 CANCELLED = "Cancelled: the held commands were discarded, and nothing was released."
@@ -76,6 +80,13 @@ def test_dev_case(case: ConfirmationCase) -> None:
         if step.holds:
             slot = offer(slot, runs.pending(step.holds, now))
         assert (slot.turns_left if slot else None) == step.turns_left, step
+
+
+@pytest.mark.parametrize("case", DEV, ids=[case.id for case in DEV])
+def test_dev_case_in_whole_turns(case: ConfirmationCase) -> None:
+    """The same labels, through the orchestrator (D88)."""
+    with temporary_store() as store:
+        assert runs.problems_in_turns(case, store, memory=MEMORY, rules=RULES, patterns=PATTERNS) == []
 
 
 # --- the texts ------------------------------------------------------------------------------------

@@ -38,8 +38,8 @@ PLANNED = {
     "evals/reports/v0.1.md": "v0.1",
     "evals/test_runs.jsonl": "the first test run writes it",
 }
-NOT_IN_GIT = {"data/experiments/", "data/index/", "data/snapshot/files/"}
-PACKAGES = ("rules", "schemas", "evals", "ingestion", "retrieval", "memory", "llm", "context")          # `rules/x.py` is short for src/kube_assistant/...
+NOT_IN_GIT = {"data/traces/", "data/user_hash.salt", "data/llm_spend.jsonl", "data/experiments/", "data/index/", "data/snapshot/files/"}
+PACKAGES = ("rules", "schemas", "evals", "ingestion", "retrieval", "memory", "llm", "context", "orchestrator")          # `rules/x.py` is short for src/kube_assistant/...
 
 
 # --- 1. decisions ------------------------------------------------------------------------------------
@@ -69,7 +69,7 @@ def test_a_wrong_decision_is_found(architecture: str, text: str) -> None:
 
 # --- 2. paths ----------------------------------------------------------------------------------------
 
-_PATH = re.compile(r"`((?:src|rules|memory|schemas|config|evals|data|scripts|tests|docs|ingestion|retrieval|llm|context|prompts)/[\w./*-]+)`")
+_PATH = re.compile(r"`((?:src|rules|memory|schemas|config|evals|data|scripts|tests|docs|ingestion|retrieval|llm|context|orchestrator|prompts)/[\w./*-]+)`")
 
 
 def _exists(path: str) -> bool:
@@ -111,10 +111,10 @@ _IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
 # `history_claim_supported`, `CommandGate`: a name of code, wherever the document puts it.
 _CODE_NAME = re.compile(r"`((?:[a-z]+_[a-z_0-9]+|[A-Z][a-z]+[A-Z]\w+))(?:\([^`]*)?`")
 CODE_WORDS = set(re.findall(r"\w+", "\n".join(text for name, text in CODE.items() if name.startswith(("src/", "config/")))))
+CODE_WORDS |= {name for text in CODE.values() for name in re.findall(r"^def (test_\w+)\(", text, flags=re.MULTILINE)}
 NOT_OURS = {
     "ClusterIssuer", "SecretAccessKey", "aws_secret_access_key", "github_pat_",         # of Kubernetes and the clouds
     "inc_0003", "save_profile",                                                         # an example of an ID, and a name not chosen
-    "raw_output",                                                                       # of the trace of the turn, not built yet
 }
 MODULES = sorted(f"{package}/{path.stem}" for package in ("rules", "memory")
                  for path in (ROOT / "src" / "kube_assistant" / package).glob("[a-z]*.py"))
@@ -205,6 +205,13 @@ def test_a_renamed_function_of_the_memory_is_found(old: str, new: str) -> None:
     text = _decisions(FIRST_CHECKED)
     assert old in text
     assert name_problems(text.replace(old, new)) or path_problems({"a.md": text.replace(old, new)}, planned=())
+
+
+def test_every_failure_of_the_table_has_its_test() -> None:
+    """The table of the architecture, §3.7: a line without a test is only an intention (D86)."""
+    section = DOCUMENTS[ARCHITECTURE].partition("\n### 3.7 ")[2].partition("\n## 4. ")[0]
+    lines = [line for line in section.partition("| Failure | Detection |")[2].splitlines()[2:] if line.startswith("|")]
+    assert len(lines) == 10 and [line[:60] for line in lines if not re.search(r"`test_\w+`", line)] == []
 
 
 # --- 4. links ----------------------------------------------------------------------------------------

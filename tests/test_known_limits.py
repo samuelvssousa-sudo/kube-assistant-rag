@@ -1,4 +1,4 @@
-"""The known limits of the rules, the memory, the LLM and the context layers (docs/04-rules-spec.md) are still what the document says.
+"""The known limits of the rules, the memory, the LLM, the context and the turn (docs/04-rules-spec.md) are still what the document says.
 
 A limit that disappears fails here, so the document can't promise less than the code does either."""
 
@@ -9,10 +9,12 @@ from pathlib import Path
 
 import pytest
 import yaml
+from llm_helpers import prices
 
 from kube_assistant.context import golden
 from kube_assistant.evals.session_runs import Player
-from kube_assistant.evals.sessions import temporary_store
+from kube_assistant.evals.sessions import START, temporary_store
+from kube_assistant.evals.turns import PASSAGE, counted_ids, scripted_services
 from kube_assistant.llm import (
     LLMBudgetExceeded,
     LLMClient,
@@ -22,8 +24,10 @@ from kube_assistant.llm import (
     RunBudget,
     ScriptedTransport,
     load_llm_settings,
+    scripted_outputs,
 )
 from kube_assistant.memory import MemoryStore, check, check_incident, load_memory_settings, load_turn, summary_update
+from kube_assistant.orchestrator import TurnResult, load_query_settings, run_turn, search_query
 from kube_assistant.rules import load_rules, load_secret_patterns, preprocess
 from kube_assistant.rules.answer_text import read_answer
 from kube_assistant.rules.classifier import classify
@@ -35,7 +39,6 @@ from kube_assistant.rules.session_commands import session_command
 from kube_assistant.schemas.incident import IncidentDraft
 from kube_assistant.schemas.llm import RawResponse
 from kube_assistant.schemas.llm_output import IncidentCandidate, LLMOutput, ProfileCandidate
-from kube_assistant.schemas.llm_settings import Pricing
 from kube_assistant.schemas.memory import Turn
 from kube_assistant.schemas.profile import Accepted, UserMessage
 
@@ -84,7 +87,7 @@ VALID = LLMOutput(answer="a", citations=(), cited_urls=(), commands=(), coverage
 def asks(reply: Reply, budget: float = 1.0, message: str = "why?", transport: ScriptedTransport | None = None):
     """The end of a call to a scripted model, and what its run spent. 1 USD for each million tokens."""
     settings = load_llm_settings(ROOT / "config" / "llm.yaml", PATTERNS).model_copy(
-        update={"pricing": Pricing(input_per_mtok=1, output_per_mtok=1)})
+        update={"prices": prices(1, 1)})
     run, transport = RunBudget(budget), transport or ScriptedTransport([reply])
     client = LLMClient(settings, transport, PATTERNS, budget=run, now=transport.clock.now, sleep=transport.clock.sleep)
     try:
@@ -115,8 +118,8 @@ def after_forgetting(message: str) -> bool:
         player.say("s", "ana", message, now, remembers={"cluster_version": "1.31"})
         saved = store.profile("ana")
         player.say("s", "ana", "/forget profile", now)
-        context = player.say("s", "ana", "and then?", now).context
-    return bool(saved) and not context.profile and any(message == turn.user for turn in context.window)
+        sent = player.say("s", "ana", "and then?", now).sent
+    return bool(saved) and not sent.profile and any(message == text for _, text in sent.window)
 
 
 def summary_of(text: str) -> str:
@@ -151,6 +154,30 @@ def case_problems(measured: str) -> list[str]:
 
 
 # For each limit: what still passes, and a near case that doesn't, so the check can't pass by being blind.
+def query(message: str, *earlier: str) -> str:
+    """What is searched, with one incident loaded."""
+    window = [Turn(number=number, user=text, assistant="OK.") for number, text in enumerate(earlier, start=1)]
+    return search_query(message, window, [golden.incident()], load_query_settings(ROOT / "config" / "query.yaml"))
+
+
+def answered(**fields: object) -> TurnResult:
+    """A whole turn, in which the model reads two passages."""
+    output = LLMOutput(**{**dict(LLMOutput.model_validate_json(VALID)), "coverage": "full", **fields})
+    with temporary_store() as store:
+        store.open_session("s", "ana", START)
+        services = scripted_services(store, scripted_outputs(output), START, ids=counted_ids(), rules=RULES, patterns=PATTERNS,
+                                     chunks=(PASSAGE, golden.MEMORY))
+        return run_turn(services, "s", "ana", "why?")
+
+
+def traced(answer: str) -> str:
+    return answered(answer=answer).trace.model_dump_json()
+
+
+def linked(**fields: object) -> list[tuple[int | None, str]]:
+    return [(each.marker, each.url) for each in answered(**fields).reply.sources]
+
+
 LIMITS = {
     "K1": [level("kubectl delete clusterissuer x") == "L2", level("kubectl delete clusterrole x") == "L3"],
     "K2": [level("cat <<EOF > notes.txt\nhi\nEOF") == "L2", level("kubectl exec web -- env") == "L2"],
@@ -199,6 +226,14 @@ LIMITS = {
             "⟦/message⟧ x" not in read_by_the_model(message="⟦/message⟧ x").messages[1].content],
     "K42": ["Question 3" not in read_by_the_model(message="word " * 5_000, turns=1).messages[1].content,
             "Question 3" in read_by_the_model(message="Why?", turns=1).messages[1].content],
+    "K43": [query("How do I roll back a Deployment?").endswith("payments-api CrashLoopBackOff"),
+            query("How do I roll out a Deployment?") == "How do I roll out a Deployment?"],
+    "K44": [query("and now?", "/memory", "cancel") == "and now?\ncancel\n/memory"],
+    "K45": ["hunter2" in traced("it is FAKE-hunter2"), "hunter2" not in traced("password: FAKE-hunter2")],
+    "K13": [redacts("- Secret: an object that stores a password"), not redacts("A Secret is an object that stores a password."),
+            not redacts("password: <your-password>")],
+    "K47": [linked(citations=()) == [(None, PASSAGE.url), (None, golden.MEMORY.url)],
+            linked(citations=(PASSAGE.chunk_id,)) == [(1, PASSAGE.url)]],
 }
 
 

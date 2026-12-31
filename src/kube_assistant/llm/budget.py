@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 import math
 
-from kube_assistant.schemas.llm import LLMRequest
-from kube_assistant.schemas.llm_settings import Pricing
+from kube_assistant.schemas.llm import LLMRequest, Usage
+from kube_assistant.schemas.llm_settings import Prices
 
 BYTES_PER_TOKEN = 3                         # English has about 4: fewer means more tokens, and a higher estimate
 
@@ -25,13 +25,15 @@ class RunBudget:
         self.spent_usd += cost_usd
 
 
-def cost_usd(input_tokens: int, output_tokens: int, pricing: Pricing) -> float:
-    return (input_tokens * pricing.input_per_mtok + output_tokens * pricing.output_per_mtok) / 1e6
+def cost_usd(usage: Usage, prices: Prices) -> float:
+    plain = usage.input_tokens - usage.cached_tokens - usage.cache_write_tokens
+    return (plain * prices.input + usage.cached_tokens * prices.cached_input + usage.cache_write_tokens * prices.cache_write
+            + usage.output_tokens * prices.output) / 1e6
 
 
-def highest_cost_usd(request: LLMRequest, pricing: Pricing) -> float:
+def highest_cost_usd(request: LLMRequest, prices: Prices) -> float:
     """Before the call, so it is an estimate (K36). Bytes, and not characters: outside ASCII, one is often a token or
-    more. The schema counts: it is sent too."""
+    more. The schema counts: it is sent too. Each token of the input has the highest price that one can have."""
     sent = [*(message.content for message in request.messages), json.dumps(request.json_schema)]
     tokens = math.ceil(sum(len(text.encode("utf-8")) for text in sent) / BYTES_PER_TOKEN)
-    return cost_usd(tokens, request.max_output_tokens, pricing)
+    return (tokens * max(prices.input, prices.cache_write) + request.max_output_tokens * prices.output) / 1e6

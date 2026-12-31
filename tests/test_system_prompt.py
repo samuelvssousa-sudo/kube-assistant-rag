@@ -29,6 +29,7 @@ ASKED = {
     GuardReason.UNSUPPORTED_VERSION: "Say when a feature began or changed only if a version fact or a passage says so",
     GuardReason.UNKNOWN_INCIDENT: "Mention one only if it is in `⟦incidents⟧`",
     GuardReason.NO_COVERAGE: "When there are no passages, it is always `none`",
+    GuardReason.SECRET: "Write no password, token or key, here or in any other field",
 }
 
 

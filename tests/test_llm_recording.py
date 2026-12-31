@@ -4,11 +4,14 @@ import ast
 import json
 import logging
 import re
+import subprocess
+import sys
 import traceback
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from llm_helpers import prices
 
 import kube_assistant.llm as llm
 from kube_assistant.llm import (
@@ -76,7 +79,7 @@ def test_a_recorded_answer_comes_back_without_the_real_one(tmp_path: Path) -> No
     saved = json.loads(line)
     assert set(saved) == {"key", "recorded_at", "request", "response"} and saved["recorded_at"] == "2026-01-05T00:00:00Z"
     assert saved["request"]["messages"] == [message.model_dump() for message in MESSAGES]
-    assert set(saved["request"]) == {"provider", "model", "temperature", "max_output_tokens", "schema_name", "schema_sha256", "messages"}
+    assert set(saved["request"]) == {"provider", "model", "purpose", "reasoning_effort", "max_output_tokens", "schema_name", "schema_sha256", "messages"}
     assert b"\r" not in path.read_bytes()
 
 
@@ -88,7 +91,7 @@ def test_a_bad_answer_is_recorded_as_it_was(tmp_path: Path) -> None:
         _ask(_replay(tmp_path / "a.jsonl"))
 
 
-@pytest.mark.parametrize("change", [{"model": "fake-2"}, {"temperature": 0.5}, {"max_output_tokens": 10}])
+@pytest.mark.parametrize("change", [{"model": "fake-2"}, {"reasoning_effort": "high"}, {"max_output_tokens": 10}])
 def test_another_request_is_not_recorded(tmp_path: Path, change: dict) -> None:
     path = tmp_path / "a.jsonl"
     _ask(_record(path, _reply("x"))[1])
@@ -194,7 +197,7 @@ def test_the_key_is_written_nowhere(
     if recorded:
         transport = RecordingTransport(leaky, tmp_path / "a.jsonl", PATTERNS, now=lambda: DAY)
     clock = leaky.inner.clock
-    settings = SETTINGS.model_copy(update={"pricing": SETTINGS.pricing.model_copy(update={"output_per_mtok": 1.0})})
+    settings = SETTINGS.model_copy(update={"prices": prices(0.0, 1.0)})
     client = LLMClient(settings, transport, PATTERNS, budget=RunBudget(0.0001 if name == "budget" else 1.0), now=clock.now, sleep=clock.sleep)
     written = []
     try:
@@ -249,11 +252,17 @@ def test_a_client_out_of_its_place_is_found(line: str) -> None:
     assert _clients(f"def f():\n    {line.strip()}\n")
 
 
-def test_nothing_in_llm_goes_to_the_network_or_reads_the_key_yet() -> None:
-    """The transport of a provider will: it is the file that leaves this test."""
+def test_only_the_transport_goes_to_the_network_and_only_its_maker_reads_the_key() -> None:
     for name, text in _sources().items():
         if name.startswith("llm/"):
-            assert not _clients(text) and not _imports(text) & {"os", "os.environ", "os.getenv", "dotenv"}, name
+            assert not _clients(text) or name == "llm/openai_transport.py", name
+            assert not _imports(text) & {"os", "os.environ", "os.getenv", "dotenv"} or name == "llm/provider.py", name
+
+
+def test_the_package_does_not_import_the_sdk_until_a_transport_is_made() -> None:
+    """It takes a second, and a replay needs none of it."""
+    code = "import sys, kube_assistant.orchestrator; sys.exit('openai' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0
 
 
 def test_the_other_modules_import_only_the_public_api() -> None:

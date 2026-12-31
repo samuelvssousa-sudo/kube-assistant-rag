@@ -1,7 +1,7 @@
 """The output guard (step 8, docs/02-architecture.md §3.2): an ``LLMOutput`` becomes the only answer the
 user may see, plus one ``GuardEvent`` for each thing removed, held or, in configuration A, recorded.
 
-Three layers, so the checks never step on each other (D28):
+First, R4 takes the secrets out of all that the model wrote (D94, ``guard_secrets``). Then three layers, so the checks never step on each other (D28):
 
 1. **one reading** of each text (``answer_text.read_answer``): code blocks, inline code, sentences;
 2. **checks that only propose edits** on that reading: commands (R1, ``guard_commands``), links
@@ -27,7 +27,9 @@ from kube_assistant.rules.guard_edits import CITATION_MARKER, INCIDENT_MARKER, E
 from kube_assistant.rules.guard_links import find_links, markdown_link
 from kube_assistant.rules.guard_notices import commands_omitted, confirmation, impact, notice
 from kube_assistant.rules.guard_postconditions import verify
+from kube_assistant.rules.guard_secrets import without_secrets
 from kube_assistant.rules.guard_versions import unsupported_sentences, version_notices, versions_in
+from kube_assistant.rules.secrets import SecretPatterns
 from kube_assistant.schemas.guard import (
     CONFIRMATION_TURNS,
     NO_COVERAGE_ANSWER,
@@ -51,7 +53,7 @@ from kube_assistant.schemas.llm_output import LLMOutput
 
 __all__ = ["GuardFailure", "guard"]
 
-_FIELD_ORDER = ("coverage", "citations", "cited_urls", "commands", "answer", "purpose", "incident_refs")
+_FIELD_ORDER = ("coverage", "citations", "cited_urls", "commands", "answer", "purpose", "incident_refs", "memory_candidates")
 
 
 def guard(
@@ -59,26 +61,32 @@ def guard(
     context: GuardContext,
     *,
     rules: RuleSet,
+    patterns: SecretPatterns,
     new_token: Callable[[], str],
     new_action_id: Callable[[], str],
     now: Callable[[], datetime],
 ) -> GuardResult:
-    turn = _Turn(output, context, rules)
+    output, redactions = without_secrets(output, patterns)
+    turn = _Turn(output, context, rules, redactions)
     if context.coverage_code == "none" and output.coverage != "none":
         result = turn.replaced()
     else:
         result = turn.run(new_token, new_action_id, now)
     verify(result.answer, context, turn.judge, turn.modes)
+    if without_secrets(output.model_copy(update={"answer": result.answer.answer}), patterns)[1]:
+        raise GuardFailure("a secret is still in the answer")
     return result
 
 
 class _Turn:
-    def __init__(self, output: LLMOutput, context: GuardContext, rules: RuleSet) -> None:
+    def __init__(self, output: LLMOutput, context: GuardContext, rules: RuleSet, redactions: Iterable[GuardEvent]) -> None:
         self.output, self.context, self.rules = output, context, rules
         self.enforced = context.grounding == "enforced"
         self.sources = tuple(chunk.text for chunk in context.chunks)
         self.urls = {chunk.chunk_id: chunk.url for chunk in context.chunks}
         self.events: dict[str, list[GuardEvent]] = {where: [] for where in _FIELD_ORDER}
+        for event in redactions:
+            self._record(event)
         self.flags: set[NoticeKind] = set()
         self.judge = Judge(rules, self.sources)
         self.gate = CommandGate(self.judge, enforced=self.enforced, record=self._record)
@@ -104,7 +112,7 @@ class _Turn:
             self._event("incident_refs", GuardAction.REMOVED, GuardReason.NO_COVERAGE, ref)
         answer = GuardedAnswer(answer=NO_COVERAGE_ANSWER, citations=(), commands=(), notices=(),
                                pending_action=None, coverage="none", incident_refs=())
-        return GuardResult(answer=answer, events=self._ordered_events())
+        return self._result(answer)
 
     # --- the normal path -------------------------------------------------------------------------
 
@@ -132,7 +140,10 @@ class _Turn:
             answer=answer, citations=citations, commands=shown, notices=notices, pending_action=pending,
             coverage="none" if self.context.coverage_code == "none" else output.coverage, incident_refs=refs,
         )
-        return GuardResult(answer=guarded, events=self._ordered_events())
+        return self._result(guarded)
+
+    def _result(self, answer: GuardedAnswer) -> GuardResult:
+        return GuardResult(answer=answer, memory_candidates=self.output.memory_candidates, events=self._ordered_events())
 
     def _citations(self) -> tuple[tuple[Citation, ...], set[int]]:
         output = self.output

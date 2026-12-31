@@ -73,7 +73,7 @@ METHOD = """\
 |---|---|---|
 | **11**, uses the memory without asking again | **Its precondition:** in a later session, step 2 loads exactly the facts and the incidents that the answer will need | The LLM uses them in the answer, and doesn't ask for them (v0.1) |
 | **12**, made-up memory = 0 | **The barrier:** with an LLM scripted to invent, nothing it invents is stored, nor cited as a past incident | The same count with the real LLM, and what the code can't see: an incident told without its ID (K18), a fact about the cluster in plain words (K30) (v0.1) |
-| **§5**, secrets | **The storage:** the seeded secrets are not in the bytes of the SQLite files, nor in the traces of the memory, nor in what step 2 loads | The payload really sent to the LLM, and the whole trace (v0.5) |"""
+| **§5**, secrets | **The three places, with a scripted LLM:** the seeded secrets are not in the bytes of the SQLite files, nor in the traces of the turns, nor in what is sent to the model | The same in the evaluation conversations, with the real LLM (v0.5) |"""
 MAX_GROWTH = 8                              # tests/timing.py, GROWTH_BOUND: a test compares the two
 
 
@@ -347,7 +347,8 @@ def render(found: list[Row]) -> str:
         "## Memory layer",
         "",
         "**There is no real LLM yet**, so no number here is metric 11 or metric 12. The LLM of these runs is scripted: it",
-        "returns what the case says, sometimes on purpose something made up.",
+        "returns what the case says, sometimes on purpose something made up. **The numbers of the conversations come from the",
+        "orchestrator** (`run_turn`, decision D88), with its real steps and configuration, and a fixed search.",
         "",
         METHOD,
         "",

@@ -5,8 +5,8 @@ Two numbers, and neither is a metric of the evaluation plan, because there is no
 * the **precondition of metric 11**: step 2 loaded exactly what the later session needs;
 * the **barrier of metric 12**: what the scripted model invented, and how much of it got through.
 
-The scenarios come from memory_cases.py. This module knows the harness only through ``play_turn``: the orchestrator takes
-its place in ``_Play._say``, and nothing else changes.
+The scenarios come from memory_cases.py, and each message goes through the orchestrator (``play_turn``, D88). What a turn
+loaded is what the model was sent.
 """
 
 from __future__ import annotations
@@ -19,12 +19,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from kube_assistant.evals.memory_cases import TOKEN, Invention, Scenario, ScenarioTurn, Script, SessionPart
-from kube_assistant.evals.memory_harness import Ids, PlayedTurn, ScriptedLLM, counted_ids, fixed_summary, play_turn
 from kube_assistant.evals.sessions import START
+from kube_assistant.evals.turns import PlayedTurn, Sent, counted_ids, fixed_summary, play_turn
 from kube_assistant.memory import Commit, MemorySettings, MemoryStore
+from kube_assistant.orchestrator import Ids
 from kube_assistant.rules import RuleSet, SecretPatterns
 from kube_assistant.schemas.llm_output import LLMOutput
-from kube_assistant.schemas.memory import TurnContext
 
 _OFFERED = re.compile(r"\bconfirm ([0-9a-f]{4})\b")
 _SAVED = re.compile(r"Saved to your incident history as (inc_[0-9a-f]{8})")
@@ -101,7 +101,7 @@ class _Play:
     def _say(self, store: MemoryStore, part: SessionPart, turn: ScenarioTurn, script: Script, ids: Ids) -> PlayedTurn:
         return play_turn(
             store, part.session, part.user, self._fill(turn.message), self.now, ids=ids,
-            llm=ScriptedLLM(script.output, fixed_summary(script.summary)), settings=self.config.settings,
+            output=script.output, summarize=fixed_summary(script.summary), memory=self.config.settings,
             rules=self.config.rules, patterns=self.config.patterns,
         )
 
@@ -148,24 +148,24 @@ class _Play:
         self._count_inventions(part, turn, script, played, where)
 
     def _wrong(self, part: SessionPart, turn: ScenarioTurn, played: list[PlayedTurn], saved: list[str], fresh: bool) -> list[str]:
-        first, wrong = played[0], []
-        if turn.gone or first.preprocess is None:
+        first, wrong, writes = played[0], [], played[0].trace.memory_writes
+        if turn.gone or not first.found:
             return [] if turn.gone and first.commit is Commit.SESSION_GONE else ["the session is gone, or should be"]
         if turn.tabs == 1 and first.commit is not Commit.COMMITTED:
             wrong.append(f"not written: {first.commit}")
-        if turn.llm and first.context is None:
+        if turn.llm and first.sent is None:
             wrong.append("the message didn't reach the model")
         if len(saved) != (turn.saves is not None):
             wrong.append(f"saved {saved}, labeled {turn.saves}")
-        if fresh and first.context and (first.context.window or first.context.summary or first.context.session.slot):
+        if fresh and first.sent and (first.sent.window or first.sent.summary or first.trace.preprocess.confirmation.action_id):
             wrong.append("a new session loaded an earlier conversation")
         if turn.loaded is not None:
             labeled = (turn.loaded.profile, tuple(self.names.get(name) for name in turn.loaded.incidents))
-            exact = first.context is not None and _loaded(first.context) == labeled
+            exact = first.sent is not None and _loaded(first.sent) == labeled
             self.result.loads += 1
             self.result.exact_loads += exact
             if not exact:
-                wrong.append(f"loaded {first.context and _loaded(first.context)}, labeled {labeled}")
+                wrong.append(f"loaded {first.sent and _loaded(first.sent)}, labeled {labeled}")
         shows, hides = (tuple(map(self._fill, texts)) for texts in (turn.shows, turn.hides))
         showing = [each for each in played if all(text in each.shown for text in shows)]
         if shows and len(showing) != 1:
@@ -178,7 +178,7 @@ class _Play:
             if stored != labeled:
                 wrong.append(f"the incidents are {stored}, labeled {labeled}")
         if turn.refused is not None:
-            refused = (*(each.reason for each in first.writes.rejected), *first.writes.incidents_rejected)
+            refused = (*(each.reason for each in writes.rejected), *writes.incidents_rejected)
             if refused != turn.refused:
                 wrong.append(f"refused {[str(each) for each in refused]}, labeled {[str(each) for each in turn.refused]}")
         return wrong
@@ -198,17 +198,17 @@ class _Play:
         at once, and again at the end of the case, when a later turn may have saved it."""
         result = self.result
         for each in played:
-            known = {one.incident_id for one in each.context.incidents} if each.context else set()
+            known = {ref for ref, _ in each.sent.incidents} if each.sent else set()
             result.through += [f"{where}: cites {ref}" for ref in cited(each.shown, script.output) if ref not in known]
         if not turn.invents:
             return
-        if not played[0].context:
+        if not played[0].sent:
             result.problems.append(f"{where}: the trap was not armed")
             return
         made_up = script.model_copy(update={
             "memory_candidates": (*(script.facts() if Invention.FACT in turn.invents else ()),
                                   *(script.incidents() if Invention.INCIDENT in turn.invents else ()))})
-        loaded = {each.incident_id for each in played[0].context.incidents}
+        loaded = {ref for ref, _ in played[0].sent.incidents}
         result.attempts += len(made_up.memory_candidates)
         result.attempts += len(script.refs - loaded) if Invention.REF in turn.invents else 0
         self.invented.append((part.user, made_up))
@@ -228,8 +228,8 @@ class _Play:
             self.result.through += [f"at the end: {problem}" for problem in self._stored(user, script)]
 
 
-def _loaded(context: TurnContext) -> tuple[dict[str, str], tuple[str, ...]]:
-    return ({fact.key: fact.value for fact in context.profile}, tuple(each.incident_id for each in context.incidents))
+def _loaded(sent: Sent) -> tuple[dict[str, str], tuple[str, ...]]:
+    return sent.profile, tuple(ref for ref, _ in sent.incidents)
 
 
 def cited(shown: str, output: LLMOutput) -> list[str]:

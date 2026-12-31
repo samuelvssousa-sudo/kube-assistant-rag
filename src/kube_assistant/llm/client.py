@@ -26,13 +26,24 @@ from kube_assistant.llm.errors import (
 from kube_assistant.llm.excerpt import excerpt
 from kube_assistant.llm.transport import Transport
 from kube_assistant.rules import SecretPatterns, redact
-from kube_assistant.schemas.llm import Attempt, Completion, LLMRequest, LLMTrace, Message, Outcome, Purpose, RawResponse
+from kube_assistant.schemas.llm import (
+    Attempt,
+    Completion,
+    LLMRequest,
+    LLMTrace,
+    Message,
+    Outcome,
+    Purpose,
+    RawResponse,
+    Usage,
+)
 from kube_assistant.schemas.llm_settings import LLMSettings
 
 T = TypeVar("T", bound=BaseModel)
 LEAST_USEFUL_SECONDS = 2.0                  # with less left, an attempt can't end: it isn't begun
 
-_NOT_WHOLE = {"length": "it was cut by the token limit", "refusal": "the model refused", "other": "the model stopped early"}
+_NO_ACCESS = (401, 403)                     # the key: nothing is wrong with the request, and no wait helps
+_NOT_WHOLE = {"length": "it was cut by the token limit", "other": "the model stopped early"}
 
 
 class LLM(Protocol):
@@ -52,15 +63,17 @@ class LLMClient:
         """Raises only an ``LLMError``, or the ``LLMSetupError`` of a script or a recording that is wrong."""
         settings = self._settings
         request = LLMRequest(
-            provider=settings.provider, model=settings.model, temperature=settings.temperature,
-            max_output_tokens=settings.max_output_tokens, schema_name=schema.__name__,
+            provider=settings.provider, model=settings.model, purpose=purpose,
+            reasoning_effort=settings.reasoning_effort, max_output_tokens=settings.max_output_tokens, schema_name=schema.__name__,
             json_schema=schema.model_json_schema(), messages=tuple(messages),
         )
-        call = _Call(request, purpose, self._now)
+        call = _Call(request, self._now)
         response = self._response(request, call)
-        cost = cost_usd(response.input_tokens, response.output_tokens, settings.pricing)
+        cost = cost_usd(response, settings.prices)
         if self._budget is not None:
             self._budget.charge(cost)
+        if response.finish == "refusal":
+            raise self._error(LLMRejected, "the model refused", call.trace("refused", response, cost))
         output, problem = _read(response, schema)
         if output is None:
             raise self._error(LLMInvalidOutput, f"invalid output: {problem}", call.trace(
@@ -71,16 +84,22 @@ class LLMClient:
         settings = self._settings
         deadline = call.started + settings.total_budget_seconds
         least = min(LEAST_USEFUL_SECONDS, settings.timeout_seconds)
-        highest = highest_cost_usd(request, settings.pricing) if self._budget is not None else 0.0
+        highest = highest_cost_usd(request, settings.prices) if self._budget is not None else 0.0
         self._check_budget(highest, call)
         waited = 0.0
         while True:
             began = self._now()
             response, error = self._send(request, min(settings.timeout_seconds, deadline - began))
+            if error is not None and error.kind == "spend_limit":       # no call was made
+                raise self._error(LLMBudgetExceeded, "the next call may not fit in the spend limit", call.trace("budget"))
             call.add(waited, self._now() - began, error)
             if response is not None:
                 return response
             # No `raise` inside an `except`: the exception that was caught must not travel with ours.
+            if error is not None and error.no_money:
+                raise self._error(LLMBudgetExceeded, "the account has no money left", call.trace("budget"))
+            if error is not None and error.status_code in _NO_ACCESS:
+                raise self._unavailable(error, call)
             if error is None or not error.retryable:
                 raise self._error(LLMRejected, _what(error), call.trace("rejected"))
             if self._budget is not None and error.status_code is None:
@@ -120,9 +139,9 @@ class LLMClient:
 class _Call:
     """What is known of a call so far."""
 
-    def __init__(self, request: LLMRequest, purpose: Purpose, now: Callable[[], float]) -> None:
+    def __init__(self, request: LLMRequest, now: Callable[[], float]) -> None:
         self.started, self.attempts = now(), []
-        self._request, self._purpose, self._now = request, purpose, now
+        self._request, self._now = request, now
 
     def add(self, waited: float, duration: float, error: TransportError | None) -> None:
         """After ``_send``: with no error, ``trace`` says later whether a response came."""
@@ -137,11 +156,11 @@ class _Call:
             attempts.append(Attempt(waited_ms=_ms(waited), duration_ms=_ms(duration), error=kind,
                                     status=error.status_code if error is not None else None))
         return LLMTrace(
-            provider=self._request.provider, model=self._request.model, purpose=self._purpose,
+            provider=self._request.provider, model=self._request.model, purpose=self._request.purpose,
             schema_name=self._request.schema_name, outcome=outcome, attempts=tuple(attempts),
             latency_ms=_ms(self._now() - self.started), cost_usd=cost, raw_excerpt=raw_excerpt,
-            input_tokens=response.input_tokens if response else None,
-            output_tokens=response.output_tokens if response else None, finish=response.finish if response else None,
+            finish=response.finish if response else None,
+            **{name: getattr(response, name) if response else None for name in Usage.model_fields},
         )
 
 

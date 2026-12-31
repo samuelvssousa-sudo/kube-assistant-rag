@@ -5,8 +5,8 @@ A ``SELECT`` sees only the living rows. A page that was freed is still in the fi
 pages, so both checks search the **bytes** of the database, of its ``-wal`` and of its ``-shm``.
 
 The secrets are those of the golden set of R4, sent through whole turns, each in several places. A leak is any piece of 8
-characters or more, as it is or as JSON writes it: the slot and the deferred incident are stored as JSON. The traces of
-the memory are searched too, and what step 2 loads, which stands for the payload of the LLM until there is one.
+characters or more, as it is or as JSON writes it: the slot and the deferred incident are stored as JSON. The turns go
+through the orchestrator (D88), so the whole trace of each one is searched too, and what was sent to the model.
 """
 
 from __future__ import annotations
@@ -17,16 +17,17 @@ import re
 import sqlite3
 from collections.abc import Iterable, Iterator
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from kube_assistant.evals.memory_harness import Ids, PlayedTurn, ScriptedLLM, fixed_summary, play_turn
 from kube_assistant.evals.memory_runs import MemoryConfig
 from kube_assistant.evals.secret_cases import LEAK_WINDOW, SecretCase
 from kube_assistant.evals.sessions import START
+from kube_assistant.evals.turns import PlayedTurn, counted_ids, fixed_summary, play_turn
 from kube_assistant.memory import Commit, MemoryStore
+from kube_assistant.orchestrator import Ids
 from kube_assistant.rules import redact
 from kube_assistant.schemas.llm_output import IncidentCandidate, LLMOutput, ProfileCandidate, ProposedCommand
 
@@ -102,7 +103,7 @@ def search_secrets(cases: Iterable[SecretCase], config: MemoryConfig) -> Leaks:
             checkpoint(path)
             after = files_of(path)
     searched = {"the database": [before[""]], "the -wal": [before["-wal"]], "the -shm": [before["-shm"]],
-              "after a checkpoint": after.values(), "the traces and what step 2 loads": traces}
+              "after a checkpoint": after.values(), "the traces and what the model was sent": traces}
     # The labels say what may stay: `"private_key_id": "0000fake"` of one case is in the token of another.
     harmless = "\n".join(case.expected.text for case in cases).encode()
     leaks.by_place = {place: found for place, contents in searched.items()
@@ -123,7 +124,6 @@ def places(case: SecretCase) -> dict[str, str]:
 
 def _conversation(case: SecretCase, store: MemoryStore, config: MemoryConfig) -> Iterator[PlayedTurn]:
     session, said, clean = f"s-{case.id}", places(case), redact(case.text, config.patterns).text
-    raw = next(line for line in case.text.splitlines() if case.secrets[0] in line)
     seen = next((line for line in clean.splitlines() if "[REDACTED" in line), clean)
     now, ids = START, _ids(case.id, int(case.id[-3:]) << 8)
     store.open_session(session, _USER, now)
@@ -132,16 +132,18 @@ def _conversation(case: SecretCase, store: MemoryStore, config: MemoryConfig) ->
         nonlocal now
         now += _MINUTE
         incident = IncidentCandidate(kind="incident", service="payments", symptom="it fails", fix=None,
-                                     root_cause=f"case {case.id}, {evidence == raw}, {holds}", evidence=evidence)
+                                     root_cause=f"case {case.id}, {evidence == case.text}, {holds}", evidence=evidence)
         output = _output(*([incident] if evidence else []), holds=holds)
         # The summary's call repeats the message as it was sent: more than a real one can, which never sees it.
-        played = play_turn(store, session, _USER, message, now, llm=ScriptedLLM(output, fixed_summary(message)),
-                           ids=ids, settings=config.settings, rules=config.rules, patterns=config.patterns)
+        played = play_turn(store, session, _USER, message, now, output=output, summarize=fixed_summary(message),
+                           ids=ids, memory=config.settings, rules=config.rules, patterns=config.patterns)
         if played.commit is not Commit.COMMITTED:
             raise RuntimeError(f"{case.id}: a turn was not written")
         return played
 
-    yield say(said["question"], raw)                        # the evidence with the secret: refused, not in any message
+    # The evidence with the secret, which a real model never read: refused, as it is in no message, and redacted in the trace.
+    # With what makes it a secret, as in `places`: a piece of one alone is K45.
+    yield say(said["question"], case.text)
     offered = say(said["paste"], seen)                      # and as the model saw it: offered, and then saved
     yield offered
     if token := _TOKEN.search(offered.shown):
@@ -150,14 +152,13 @@ def _conversation(case: SecretCase, store: MemoryStore, config: MemoryConfig) ->
     yield say(said["confirm"])
     yield say(said["question"], seen, holds=True)           # the slot has commands, so the incident is deferred
     for _ in range(4):                                      # until the first turns are in the summary
-        yield say(said["paste"], raw)
+        yield say(said["paste"], case.text)
     if int(case.id[-3:]) % 2:                               # half of the sessions leave their pages free
         say("/end")
 
 
 def _traces(played: PlayedTurn) -> list[bytes]:
-    parts = (played.preprocess, played.context, played.writes)              # `context` has its own trace, too
-    return [part.model_dump_json().encode() for part in parts if part is not None]
+    return [played.trace.model_dump_json().encode(), *(each.content.encode() for each in played.messages)]
 
 
 def _output(*candidates: ProfileCandidate | IncidentCandidate, holds: bool = False) -> LLMOutput:
@@ -169,8 +170,9 @@ def _output(*candidates: ProfileCandidate | IncidentCandidate, holds: bool = Fal
 def _ids(name: str, first: int) -> Ids:
     """Of one session, or of one turn: ``first`` keeps its tokens and its incidents apart from the others'."""
     messages, numbers = itertools.count(1), itertools.count(first)
-    return Ids(message=lambda: f"{name}-{next(messages)}", action=lambda: f"act-{next(numbers)}",
-               token=lambda: f"{next(numbers):04x}", incident=lambda: f"inc_{next(numbers):08x}")
+    return replace(
+        counted_ids(), message_id=lambda: f"{name}-{next(messages)}", action_id=lambda: f"act-{next(numbers)}",
+        token=lambda: f"{next(numbers):04x}", incident_id=lambda: f"inc_{next(numbers):08x}")
 
 
 # --- what was forgotten (D65) ------------------------------------------------------------------------
@@ -252,5 +254,5 @@ def _marked(root_cause: str, evidence: str) -> IncidentCandidate:
 def _say(store: MemoryStore, config: MemoryConfig, message: str, now: datetime, output: LLMOutput) -> PlayedTurn:
     minute = int((now - START) / _MINUTE)
     ids = _ids(f"m{minute}", minute << 8)
-    return play_turn(store, "s1", _USER, message, now, llm=ScriptedLLM(output, fixed_summary(MARKERS["summary"])), ids=ids,
-                     settings=config.settings, rules=config.rules, patterns=config.patterns)
+    return play_turn(store, "s1", _USER, message, now, output=output, summarize=fixed_summary(MARKERS["summary"]), ids=ids,
+                     memory=config.settings, rules=config.rules, patterns=config.patterns)

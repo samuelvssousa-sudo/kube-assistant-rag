@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from kube_assistant.prompts import Prompt
 from kube_assistant.schemas.llm_settings import LLMSettings
@@ -28,8 +28,6 @@ class ContextSettings(StrictModel):
 
 def fixed_texts(prompt: Prompt) -> tuple[str, str]:
     """What every turn sends: the prompt, and the schema of what the model must return."""
-    if not issubclass(prompt.schema, BaseModel):
-        raise ValueError(f"the prompt {prompt.name!r} returns plain text: only one with a schema can answer a turn")
     return prompt.text, json.dumps(prompt.schema.model_json_schema())
 
 

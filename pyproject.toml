@@ -15,6 +15,7 @@ dependencies = [
     "numpy>=1.26",     # embedding matrix and scores; first release for Python 3.12
     "fastembed>=0.6",  # bge-small on ONNX Runtime, without PyTorch (D13); add_custom_model
     "huggingface_hub>=0.23",   # downloads the model at a pinned revision
+    "openai==3.77.0",  # pinned (D90): the errors and the usage of its Responses API are read field by field
 ]
 
 [project.optional-dependencies]
@@ -46,6 +47,7 @@ known-first-party = ["kube_assistant"]
 testpaths = ["tests"]
 pythonpath = ["tests"]         # helpers shared by test files (retrieval_fakes.py)
 # `pytest -m slow` runs the tests with the real embedding model (needs `retrieval index` first).
-markers = ["slow: uses the real embedding model"]
+# `pytest -m live` calls the real LLM, with the key and at a cost. Nothing else does.
+markers = ["slow: uses the real embedding model", "live: calls the real LLM, and costs money"]
 # Import the package under test the same way users do: installed, not from the source tree.
-addopts = "--import-mode=importlib -m 'not slow'"
+addopts = "--import-mode=importlib -m 'not slow and not live'"
