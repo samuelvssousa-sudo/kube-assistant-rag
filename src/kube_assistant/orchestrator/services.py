@@ -80,8 +80,8 @@ class Settings(StrictModel):
 
 @dataclass(frozen=True)
 class Services:
-    """One for each thread: ``store`` is a SQLite connection, which only the thread that opened it may use. The rest can be
-    shared, so another thread takes a copy with its own store."""
+    """For one turn at a time: ``store`` is a SQLite connection. The rest can be shared, so another thread takes a copy with
+    its own store, or waits for a lock (``any_thread``, D98)."""
 
     store: MemoryStore
     retriever: Retriever
@@ -108,12 +108,13 @@ def random_ids() -> Ids:
 
 def build_services(
     root: Path, *, transport: Transport | None = None, retriever: Retriever | None = None, summarize: Summarize | None = None,
+    any_thread: bool = False,
 ) -> Services:
     """``root``: the folder with ``config/``, ``data/`` and ``prompts/``. ``transport``: by default, the one of the
-    provider in ``config/llm.yaml``, with its key. Raises StartupError, and nothing else, for a file
+    provider in ``config/llm.yaml``, with its key. ``any_thread``: the caller holds a lock in each turn. Raises StartupError, and nothing else, for a file
     that is missing or wrong, a key that is missing, a draft prompt, an index that isn't of these chunks, or a database that can't be opened."""
     try:
-        return _build(root, transport, retriever, summarize)
+        return _build(root, transport, retriever, summarize, any_thread)
     except InvalidFileError as error:
         problem = error.message(relative_to=root)
     except (UnusableIndexError, ModelUnavailableError, MemoryStoreError) as error:
@@ -124,7 +125,7 @@ def build_services(
 
 
 def _build(root: Path, transport: Transport | None, retriever: Retriever | None,
-           summarize: Summarize | None) -> Services:
+           summarize: Summarize | None, any_thread: bool) -> Services:
     config = root / "config"
     patterns = load_secret_patterns(config / "secrets.yaml")
     rules = load_rules(config / "rules.yaml")
@@ -146,7 +147,7 @@ def _build(root: Path, transport: Transport | None, retriever: Retriever | None,
         retriever = IndexRetriever(index, embedder, settings.retrieval)
     salt, client = load_salt(root / SALT), LLMClient(llm, transport, patterns)
     return Services(
-        store=MemoryStore.open(root / DATABASE), retriever=retriever, llm=client,
+        store=MemoryStore.open(root / DATABASE, any_thread=any_thread), retriever=retriever, llm=client,
         summarize=summarize or summarizer(client, summary_prompt), rules=rules, patterns=patterns, prompt=prompt, settings=settings, now=lambda: datetime.now(UTC),
         timer=time.perf_counter, ids=random_ids(), user_hash=partial(user_hash, salt=salt), traces=JsonlTraces(root / TRACES),
     )

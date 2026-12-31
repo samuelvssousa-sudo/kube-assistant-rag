@@ -100,7 +100,8 @@ def render_debug(trace: TurnTrace) -> str:
     lines = [f"trace {trace.trace_id}", f"{trace.latency_ms['total']} ms: {steps}"]
     if trace.llm is not None:
         call = trace.llm.call
-        lines.append(f"{call.model}: {call.input_tokens} tokens in ({call.cached_tokens} cached), {call.output_tokens} out, "
+        lines.append(f"{call.model}: {call.outcome}, with no tokens and no cost known" if call.cost_usd is None else
+                     f"{call.model}: {call.input_tokens} tokens in ({call.cached_tokens} cached), {call.output_tokens} out, "
                      f"US$ {call.cost_usd:.6f}")
     if trace.error is not None:
         lines.append(f"error: {trace.error.type} in {trace.error.step}")

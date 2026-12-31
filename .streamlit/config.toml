@@ -1,0 +1,13 @@
+# The chat in the browser (docs/02-architecture.md D98). Streamlit reads this file from the folder where it is started, and
+# app/web.py refuses to run without it.
+
+[server]
+address = "127.0.0.1"              # there is no login: only this machine (K51)
+headless = true                    # opens no browser, and asks for no e-mail
+
+[browser]
+gatherUsageStats = false
+
+[client]
+showErrorDetails = "none"          # never a traceback on the page
+toolbarMode = "viewer"             # no button to publish it

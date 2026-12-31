@@ -11,8 +11,8 @@ It only suggests commands; it never runs them or connects to a cluster.
 > place too: a held-out set of commands for the classifier, not run yet, and what the model reads (`context/`: the
 > system prompt, the delimited blocks, the token budget). One function runs a whole turn (`orchestrator/`), with
 > its failures and its trace. The transport of the real model (OpenAI, `gpt-6-luna`) is written, and five real
-> conversations with it are recorded, which the tests replay. There is a chat in the terminal; the one in the
-> browser comes next.
+> conversations with it are recorded, which the tests replay. There is a chat in the terminal and one in
+> the browser, both only for this machine.
 
 ## Development
 
@@ -50,7 +50,13 @@ It needs the search index (above) and the key of the model (below).
 python -m kube_assistant.app.cli            # ask; /help shows the commands of the session, and exit leaves
 python -m kube_assistant.app.cli --debug    # and after each reply: its trace ID, times, tokens and cost
 python -m kube_assistant.app.cli --spend    # what the project spent
+
+pip install -e ".[web]"                     # once, for the chat in the browser
+streamlit run src/kube_assistant/app/web.py # http://127.0.0.1:8501, from the folder of the project
 ```
+
+To ask about a log or the output of a command, use the browser: in the terminal, each line that you paste is a message. There
+is no login, so the page only opens on this machine ([K51](docs/04-rules-spec.md#known-limits-of-the-interfaces)).
 
 A command that deletes something is not shown until you type the confirmation that the reply asks for, and nothing is ever
 run for you. The conversation stays on this machine, in `data/`, and what you type goes to OpenAI after the secrets that the

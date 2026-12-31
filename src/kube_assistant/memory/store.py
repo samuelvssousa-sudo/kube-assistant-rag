@@ -59,15 +59,16 @@ class MemoryStoreError(Exception):
 
 
 class MemoryStore:
-    """One connection: each thread or process opens its own."""
+    """One connection. Another process opens its own, and so does another thread, or it takes turns with a lock."""
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._db = connection
 
     @classmethod
-    def open(cls, path: Path, busy_timeout: float = BUSY_TIMEOUT) -> MemoryStore:
-        """Open the database at ``path``, creating it, and migrate it to this code's version (D44)."""
-        db = sqlite3.connect(path, autocommit=True, timeout=busy_timeout)
+    def open(cls, path: Path, busy_timeout: float = BUSY_TIMEOUT, *, any_thread: bool = False) -> MemoryStore:
+        """Open the database at ``path``, creating it, and migrate it to this code's version (D44). ``any_thread``: for who
+        holds a lock during each use, and all of a turn is one: a transaction is of the connection, not of the thread (D98)."""
+        db = sqlite3.connect(path, autocommit=True, timeout=busy_timeout, check_same_thread=not any_thread)
         try:
             db.execute(f"PRAGMA busy_timeout = {round(busy_timeout * 1000)}")
             db.execute("PRAGMA foreign_keys = ON")              # the messages go with their session

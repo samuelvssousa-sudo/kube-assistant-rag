@@ -35,7 +35,7 @@ class Terminal:
         store = MemoryStore.open(self.path / "memory.sqlite")
         self.runs += 1
         self.services = scripted_services(store, self.transport, START, ids=counted_ids(self.runs), rules=RULES, patterns=PATTERNS)
-        self.monkeypatch.setattr(session, "build_services", lambda root: self.services)
+        self.monkeypatch.setattr(session, "build_services", lambda root, **_: self.services)
         typed = io.TextIOWrapper(io.BytesIO("".join(f"{line}\n" for line in lines).encode()), encoding="cp1252")
         self.monkeypatch.setattr(sys, "stdin", typed)
         self.code = cli.main(list(arguments), self.path)
@@ -106,7 +106,7 @@ def test_ctrl_c_anywhere(terminal: Terminal, monkeypatch: pytest.MonkeyPatch, ca
         raise KeyboardInterrupt
 
     if where == "start":
-        monkeypatch.setattr(cli, "start", interrupted)
+        monkeypatch.setattr(cli, "load", interrupted)
         monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO()))
         assert cli.main([]) == 0 and capsys.readouterr().out == "\nGoodbye.\n"
         return
@@ -148,7 +148,7 @@ def test_a_memory_that_cannot_be_written(terminal: Terminal, monkeypatch: pytest
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO()))
     store = MemoryStore.open(terminal.path / "memory.sqlite")
     made = scripted_services(store, ScriptedTransport([]), START, ids=counted_ids(), rules=RULES, patterns=PATTERNS)
-    monkeypatch.setattr(session, "build_services", lambda root: made)
+    monkeypatch.setattr(session, "build_services", lambda root, **_: made)
     assert cli.main([]) == 2
     error = capsys.readouterr().err
     assert "the memory can't be written (OperationalError)" in error and "secret detail" not in error
@@ -172,6 +172,11 @@ def test_debug_has_numbers_and_no_word_of_the_conversation(terminal: Terminal) -
     assert "US$" not in terminal.run("Why?", model=(output(),))
 
 
+def test_debug_of_a_call_that_failed(terminal: Terminal) -> None:
+    shown = terminal.run("Why?", arguments=("--debug",), model=(Fail("status", 400),))
+    assert "rejected, with no tokens and no cost known" in shown and "error: LLMRejected in llm" in shown
+
+
 def test_each_user_has_a_memory(terminal: Terminal) -> None:
     said = "We run on 1.31. Why does it restart?"
     fact = {"kind": "profile", "key": "cluster_version", "value": "1.31"}
@@ -193,7 +198,7 @@ def test_the_spend_calls_nobody_and_needs_no_key(project: Path, capsys: pytest.C
 def app(tmp_path: Path) -> Iterator[AppSession]:
     with MemoryStore.open(tmp_path / "memory.sqlite", busy_timeout=0.05) as store:
         made = scripted_services(store, ScriptedTransport([]), START, ids=counted_ids(), rules=RULES, patterns=PATTERNS)
-        yield session.open_session(made, "ana")
+        yield session.open_session(session.Shared(made), "ana")
 
 
 def test_a_session_that_goes_on_is_the_same_object(app: AppSession) -> None:
@@ -211,7 +216,7 @@ def test_a_memory_that_fails_after_a_turn_ends_nothing(app: AppSession, monkeypa
     monkeypatch.setattr(MemoryStore, "open_session", fails)
     assert session.going_on(ended) is ended
     with pytest.raises(StartupError):
-        session.open_session(app.services, "ana")
+        session.open_session(app.shared, "ana")
     monkeypatch.setattr(MemoryStore, "session", fails)
     assert session.going_on(app) is app
 
@@ -221,4 +226,4 @@ def test_a_file_in_use_does_not_stop_the_start_when_only_the_purge_fails(app: Ap
         raise sqlite3.OperationalError
 
     monkeypatch.setattr(MemoryStore, "purge", fails)
-    assert session.going_on(session.open_session(app.services, "ana"))
+    assert session.going_on(session.open_session(app.shared, "ana"))

@@ -19,9 +19,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+web = ["streamlit>=1.69"]     # the chat in the browser (D98), and not of the core: it brings pandas and pyarrow
 dev = [
     "pytest>=8",       # pytest.Metafunc, --import-mode=importlib, Python 3.12 support
     "markdown-it-py[linkify]>=4",   # reads what the render writes, as a browser would (D96)
+    "streamlit>=1.69", # the tests of the page (AppTest)
     "ruff>=0.6",       # `ruff check` before each commit; the `lint` table below needs 0.2+
 ]
 

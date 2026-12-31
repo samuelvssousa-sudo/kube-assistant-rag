@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from kube_assistant.app.render import render_debug, render_plain
-from kube_assistant.app.session import HELP, NEW_SESSION, AppSession, going_on, send, start
+from kube_assistant.app.session import HELP, NEW_SESSION, AppSession, going_on, load, open_session, send
 from kube_assistant.llm import spend_report
 from kube_assistant.startup_error import StartupError
 
@@ -33,7 +33,7 @@ def main(arguments: Sequence[str] | None = None, root: Path = ROOT) -> int:
         if options.spend:
             print(spend_report(root))
             return 0
-        app = start(root, options.user)
+        app = open_session(load(root), options.user)
         with app.services.store:
             chat(app, debug=options.debug)
     except StartupError as error:

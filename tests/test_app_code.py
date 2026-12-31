@@ -14,7 +14,8 @@ DRAWN = "golden"                                    # the fixed replies of the g
 PUBLIC = {"kube_assistant.orchestrator": {"Services", "StartupError", "TurnResult", "build_services", "run_turn"},
           "kube_assistant.llm": {"project_spend", "spend_report"}}
 SHARED = ("kube_assistant.app", "kube_assistant.schemas.", "kube_assistant.startup_error", "kube_assistant.golden_files")
-FORMS = {"cli": ["the number 3", "the number 2"]}   # the folders above the file, and the exit code
+FORMS = {"cli": ["the number 3", "the number 2"], "web": ["the number 3"]}      # the folders above the file, and the exit code
+BUTTON = 'END_SESSION = "/end"'
 
 
 @pytest.mark.parametrize("name", sorted(MODULES.keys() - {DRAWN}))
@@ -43,5 +44,6 @@ def test_only_one_module_uses_the_memory_and_it_only_opens_a_session() -> None:
 def test_no_command_of_the_session_is_known_here() -> None:
     for name, source in MODULES.items():
         if name != DRAWN:
+            source = source.replace(BUTTON, "")             # the one that the button of the page sends, as a message
             assert not [word for word in ("/end", "/forget", "/memory", "confirm ", "cancel") if word in source], name
     assert "run_turn(" in MODULES["session"] and callable(run_turn)

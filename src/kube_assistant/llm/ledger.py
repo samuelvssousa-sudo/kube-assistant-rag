@@ -16,6 +16,7 @@ from pathlib import Path
 from pydantic import AwareDatetime, Field, ValidationError
 
 from kube_assistant.schemas.llm import LLMRequest, Purpose, RawResponse, Usage
+from kube_assistant.startup_error import StartupError
 from kube_assistant.strict_model import StrictModel
 from kube_assistant.yaml_files import InvalidFileError
 
@@ -108,8 +109,12 @@ def _damaged(path: Path, number: int) -> InvalidFileError:
 
 
 def project_spend(root: Path) -> Totals:
-    """What the project spent until now. Raises InvalidFileError."""
-    return totals(read_ledger(root / LEDGER))
+    """What the project spent until now. Raises StartupError, with a line to show, for a file that can't be read."""
+    try:
+        return totals(read_ledger(root / LEDGER))
+    except InvalidFileError as error:
+        problem = error.message(relative_to=root)
+    raise StartupError(problem)
 
 
 def totals(spent: list[Spend]) -> Totals:
