@@ -174,6 +174,20 @@ def traced(answer: str) -> str:
     return answered(answer=answer).trace.model_dump_json()
 
 
+def made_up_key() -> list[bool]:
+    """The model writes a key. The user reads it, the next turn sends it back, and only the trace hides it."""
+    key = "AKIAFAKEFAKEFAKE0000"
+    output = LLMOutput(**{**dict(LLMOutput.model_validate_json(VALID)), "answer": f"Use {key} here."})
+    transport = scripted_outputs(output, output)
+    with temporary_store() as store:
+        store.open_session("s", "ana", START)
+        services = scripted_services(store, transport, START, ids=counted_ids(), rules=RULES, patterns=PATTERNS)
+        first, _ = [run_turn(services, "s", "ana", message) for message in ("why?", "and now?")]
+        stored = store.turns("s", 1, 1)[0].assistant
+    return [key in first.reply.text, key in stored, key in transport.requests[1].messages[1].content,
+            key not in first.trace.model_dump_json()]
+
+
 def linked(**fields: object) -> list[tuple[int | None, str]]:
     return [(each.marker, each.url) for each in answered(**fields).reply.sources]
 
@@ -232,6 +246,7 @@ LIMITS = {
     "K45": ["hunter2" in traced("it is FAKE-hunter2"), "hunter2" not in traced("password: FAKE-hunter2")],
     "K47": [linked(citations=()) == [(None, PASSAGE.url), (None, golden.MEMORY.url)],
             linked(citations=(PASSAGE.chunk_id,)) == [(1, PASSAGE.url)]],
+    "K48": made_up_key(),
 }
 
 

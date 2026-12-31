@@ -13,6 +13,7 @@ from kube_assistant.llm import Fail, Reply, ScriptedTransport
 from kube_assistant.memory import Commit
 from kube_assistant.orchestrator import TurnResult, failures
 from kube_assistant.orchestrator import turn as orchestrator
+from kube_assistant.retrieval import ModelUnavailableError, UnusableIndexError
 from kube_assistant.rules import NOTHING_TO_CONFIRM, GuardFailure
 from kube_assistant.schemas.guard import PendingAction
 
@@ -108,13 +109,18 @@ def test_a_message_too_long_never_reaches_the_model(talk: Conversation) -> None:
 
 # --- the search ---------------------------------------------------------------------------------------------------
 
-def test_the_search_fails_and_it_is_not_taken_for_nothing_found(talk: Conversation) -> None:
+@pytest.mark.parametrize("error, text", [
+    (UnusableIndexError(MARK), failures.SEARCH_DOWN_REPLY), (ModelUnavailableError(MARK), failures.SEARCH_DOWN_REPLY),
+    (KeyError(MARK), failures.WITHHELD_REPLY), (ValueError(MARK), failures.WITHHELD_REPLY), (OSError(MARK), failures.WITHHELD_REPLY),
+], ids=lambda each: type(each).__name__ if isinstance(each, Exception) else "")
+def test_the_search_fails_and_it_is_not_taken_for_nothing_found(talk: Conversation, error: Exception, text: str) -> None:
+    """Only what ``retrieval/`` says of its index or its model is a search that is down: the rest is a bug, as anywhere."""
     class Broken:
-        search = staticmethod(raises(OSError(MARK)))
+        search = staticmethod(raises(error))
 
     before, result = talk.rows(), talk.say("why?", [], retriever=Broken())
     assert result.trace.coverage_code is None and talk.transport.requests == []
-    check_aborted(talk, before, result, failures.SEARCH_DOWN_REPLY, "retrieval", "OSError")
+    check_aborted(talk, before, result, text, "retrieval", type(error).__name__)
 
 
 # --- the memory can't be read ----------------------------------------------------------------------------------------

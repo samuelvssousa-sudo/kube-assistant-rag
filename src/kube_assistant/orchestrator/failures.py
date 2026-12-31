@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from kube_assistant.context import TOO_LARGE_REPLY, ContextTooLarge
 from kube_assistant.llm import LLMError, LLMInvalidOutput
+from kube_assistant.retrieval import ModelUnavailableError, UnusableIndexError
 from kube_assistant.schemas.reply import DegradedKind, ReplyNotice
-from kube_assistant.schemas.turn_trace import Step
 
 # --- the turn is aborted: the whole reply ------------------------------------------------------------
 
@@ -36,8 +36,9 @@ CONFIRMATION_NOT_STORED = ReplyNotice(kind=DegradedKind.CONFIRMATION_NOT_STORED,
     "I couldn't store the confirmation for the held commands, so they can't be confirmed. Please ask again."))
 
 
-def aborted_text(step: Step, error: Exception) -> str:
-    """The row of the table. What is in none of them is a bug, and gets the first: withheld."""
+def aborted_text(error: Exception) -> str:
+    """The row of the table, by the type of the error and never by the step: a bug can be in any step. What is in no row is
+    one, and gets the first: withheld."""
     match error:
         case ContextTooLarge():
             return TOO_LARGE_REPLY
@@ -45,4 +46,6 @@ def aborted_text(step: Step, error: Exception) -> str:
             return INVALID_REPLY
         case LLMError():
             return UNAVAILABLE_REPLY
-    return SEARCH_DOWN_REPLY if step == "retrieval" else WITHHELD_REPLY
+        case UnusableIndexError() | ModelUnavailableError():
+            return SEARCH_DOWN_REPLY
+    return WITHHELD_REPLY

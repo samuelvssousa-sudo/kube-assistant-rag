@@ -55,7 +55,7 @@ def run_turn(services: Services, session_id: str, user_id: str, message: str) ->
         reply = turn.answer(message)
     except Exception as error:              # in the table or not: nothing raw reaches the interface
         record.aborted(error)
-        reply = fixed_reply(aborted_text(record.current, error))
+        reply = fixed_reply(aborted_text(error))
     return TurnResult(reply, record.write(reply))
 
 

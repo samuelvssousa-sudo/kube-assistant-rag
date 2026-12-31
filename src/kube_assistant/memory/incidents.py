@@ -36,6 +36,7 @@ from kube_assistant.schemas.incident import (
     RejectedIncident,
 )
 from kube_assistant.schemas.llm_output import IncidentCandidate
+from kube_assistant.schemas.memory import Turn
 from kube_assistant.schemas.profile import UserMessage
 from kube_assistant.strict_model import StrictModel
 
@@ -178,11 +179,18 @@ def relevant_incidents(incidents: Sequence[Incident], text: str) -> tuple[Incide
     return (_named(incidents, text) or tuple(incidents))[:LOADED_INCIDENTS]
 
 
-def referred_incidents(incidents: Sequence[Incident], text: str, cues: Collection[str]) -> tuple[Incident, ...]:
+def referred_incidents(
+    incidents: Sequence[Incident], text: str, window: Sequence[Turn], cues: Collection[str],
+) -> tuple[Incident, ...]:
     """Which of the loaded ``incidents``, newest first, the message is about (D2, D85): those whose service it names; if
-    none, the newest when it has one of ``cues``, whole words in lowercase; if not, none."""
+    none, the newest when it has one of ``cues``, whole words in lowercase; if not, none.
+
+    A cue such as "again" counts only in the first message of a session, with no turn in ``window``: later, it refers to
+    the conversation."""
     if named := _named(incidents, text):
         return named
+    if window:
+        return ()
     return tuple(incidents[:1]) if set(cues) & set(re.findall(r"\w+", text.lower())) else ()
 
 

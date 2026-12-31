@@ -30,10 +30,7 @@ def load_query_settings(path: Path) -> QuerySettings:
 
 def search_query(message: str, window: Sequence[Turn], incidents: Sequence[Incident], settings: QuerySettings) -> str:
     """The message, as step 1 redacted it; then what the user wrote in the last turns, the newest first; then the service
-    and the symptom of the loaded incidents that the message is about. Never a reply of the assistant.
-
-    A cue such as "again" refers to an incident only in the first message of a session: later, it refers to the
-    conversation."""
+    and the symptom of the loaded incidents that the message is about. Never a reply of the assistant."""
     earlier = [turn.user for turn in reversed(window)][:settings.previous_turns]
-    about = referred_incidents(incidents, message, () if window else settings.recurrence_cues)
+    about = referred_incidents(incidents, message, window, settings.recurrence_cues)
     return "\n".join([message, *earlier, *(f"{each.service} {each.symptom}" for each in about)])
