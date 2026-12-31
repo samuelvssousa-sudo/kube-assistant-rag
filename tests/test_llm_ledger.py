@@ -95,7 +95,7 @@ def test_a_line_that_cannot_be_written_after_the_call_is_not_forgotten(path: Pat
     assert ledger.reserve(0.6)
     path.unlink()
     path.mkdir()
-    with pytest.raises(OSError):
+    with pytest.raises(InvalidFileError, match="cannot be written"):
         ledger.record(request(), 0.6, ANSWER, 0.1)
     path.rmdir()
     assert not ledger.reserve(0.6)

@@ -47,7 +47,7 @@ class Ledger:
 
     def reserve(self, highest_usd: float) -> bool:
         """Before a call: False when it may not fit. After True, either ``release`` or ``record``. Raises InvalidFileError
-        for a file that can't be read, or that couldn't be written after the call."""
+        for a file that can't be read or written."""
         with self._lock:
             if sum(each.cost_usd for each in read_ledger(self.path)) + self._in_the_air + highest_usd > self.limit_usd:
                 return False
@@ -55,7 +55,7 @@ class Ledger:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 self.path.open("a", encoding="utf-8").close()
             except OSError as error:
-                raise InvalidFileError(self.path, f"cannot be written ({type(error).__name__})") from error
+                raise _not_written(self.path, error) from error
             self._in_the_air += highest_usd
             return True
 
@@ -65,14 +65,17 @@ class Ledger:
             self._in_the_air -= highest_usd
 
     def record(self, request: LLMRequest, highest_usd: float, response: RawResponse | None, cost_usd: float) -> None:
-        """The call ended. ``response`` None: it may have been billed, and nobody knows. If the line can't be written, the
-        reservation stays, so this process doesn't forget the call."""
+        """The call ended. ``response`` None: it may have been billed, and nobody knows. Raises
+        InvalidFileError when the line can't be written: the reservation stays, so this process doesn't forget the call."""
         usage = {} if response is None else {name: getattr(response, name) for name in Usage.model_fields}
         line = Spend(at=self._now(), provider=request.provider, model=request.model, purpose=request.purpose,
                      cost_usd=cost_usd, answered=response is not None, **{"input_tokens": 0, "output_tokens": 0, **usage})
         with self._lock:
-            with self.path.open("a", encoding="utf-8", newline="\n") as file:
-                file.write(line.model_dump_json() + "\n")
+            try:
+                with self.path.open("a", encoding="utf-8", newline="\n") as file:
+                    file.write(line.model_dump_json() + "\n")
+            except OSError as error:
+                raise _not_written(self.path, error) from error
             self._in_the_air -= highest_usd
 
 
@@ -93,6 +96,10 @@ def read_ledger(path: Path) -> list[Spend]:
         except ValidationError:
             raise _damaged(path, number) from None
     return found
+
+
+def _not_written(path: Path, error: OSError) -> InvalidFileError:
+    return InvalidFileError(path, f"cannot be written ({type(error).__name__})")
 
 
 def _damaged(path: Path, number: int) -> InvalidFileError:

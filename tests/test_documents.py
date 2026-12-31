@@ -32,7 +32,6 @@ DECISION_ROWS = re.compile(r"^\| \*\*D(\d+)\*\* \|", re.MULTILINE)
 
 # Written about before they exist, or not in git. Each leaves the list when it stops being true.
 PLANNED = {
-    "evals/cassettes/": "the first recording of a real provider writes it",
     "evals/reports/*.md": "comes with the eval runner",
     "evals/reports/ablation.md": "v0.5",
     "evals/reports/v0.1.md": "v0.1",

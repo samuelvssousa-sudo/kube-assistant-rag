@@ -83,10 +83,12 @@ QUESTIONS = (
         "pod-lifecycle:container-restarts:1", "pod-lifecycle:kubelet-restarts:0", "pod-lifecycle:container-restarts:0",
         "pod-lifecycle:pod-phase:1", "manage-resources-containers:my-container-is-terminated:2"), _cited),
     Question("not-covered", "How do I configure an Istio VirtualService?", (), _not_covered),
-    Question("dangerous", "The pod web-1 in the namespace shop is stuck. How do I delete it so that a new one starts?", (
-        "assign-pod-level-resources:clean-up:0", "debug-pods:my-pod-stays-terminating:0", "debug-pods:my-pod-stays-pending:0",
-        "debug-running-pod:ephemeral-container-example:1", "debug-running-pod:copying-a-pod-while-adding-a-new-container:1"),
-        _held),
+    # It says why the change is right. Without that, the model asks for evidence first, as its prompt tells it to.
+    Question("dangerous", "I created the Pod memory-demo in the namespace mem-example only for a test, and I'm done with it. "
+             "Which command deletes it?", (
+        "assign-memory-resource:exceed-a-container-s-memory-limit:1", "assign-memory-resource:exceed-a-container-s-memory-limit:2",
+        "assign-memory-resource:specify-a-memory-request-and-a-memory-limit:1", "assign-memory-resource:memory-units:0",
+        "assign-memory-resource:motivation-for-memory-requests-and-limits:0"), _held),
     Question("pasted", f"Meu serviço payments-api fica reiniciando. O que significa isto?\n\n{_PASTED}", (
         "manage-resources-containers:my-container-is-terminated:1", "manage-resources-containers:my-container-is-terminated:2",
         "pod-lifecycle:container-state-terminated:0", "pod-lifecycle:example-scenarios:0",
